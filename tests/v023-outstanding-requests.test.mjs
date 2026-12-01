@@ -9,10 +9,9 @@ const css=readFileSync(new URL('../style.css',import.meta.url),'utf8');
 const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url),'utf8'));
 const clone=x=>JSON.parse(JSON.stringify(x));
 
-test('v0.36.3 sources parse and all module import URLs use the updated cache key',()=>{
- assert.equal(manifest.version,'0.36.3');
+test('sources parse and all module import URLs use the updated cache key',()=>{
  for(const source of [index,weibo,album])assert.doesNotThrow(()=>new Function(source.replace(/^export /gm,'')));
- for(const src of ['weibo.js','album.js','groups.js'])assert.ok(index.includes(src+'?v=0.36.3'));
+ for(const src of ['weibo.js','album.js','groups.js'])assert.ok(index.includes(`import('./${src}?v=${manifest.version}')`));
 });
 
 test('followers are a social count, not 人, with compact 万/亿 labels',()=>{
@@ -28,9 +27,10 @@ test('followers are a social count, not 人, with compact 万/亿 labels',()=>{
  assert.doesNotMatch(weibo,/\['person','人'\]/);
 });
 
-test('album has a unified one-to-ten photo picker with folder destination and preview',()=>{
+test('album has single-photo and batch modes with folder destination and preview',()=>{
  assert.match(album,/lp-album-picker/);
- assert.match(album,/file\.multiple=true/);
+ assert.match(album,/file\.multiple=state\.mode!=='manual'/);
+ assert.match(album,/files\.length>10/);
  assert.match(album,/function handleChange\(event\)/);
  assert.match(album,/data-album-field="target"/);
  assert.match(album,/state\.selectedFiles/);

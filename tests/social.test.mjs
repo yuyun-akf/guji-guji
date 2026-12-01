@@ -427,9 +427,9 @@ test('new moment notifications and mutual-link settings appear in the rendered t
     for(const name of ['momentFeedback','momentInteractions','contactLinks'])
         assert.ok(html.includes('data-lp="'+name+'"'));
     assert.ok(!html.includes('data-lp="homeMomentCount"'));
-    const home=html.split('data-lp-screen="home"')[1].split('</section>')[0];
-    assert.ok(home.includes('data-lp-open="wallet"'));
-    assert.ok(!home.includes('data-lp-open="discover"'),'no duplicate Discover/Moments app on desktop');
+    const desktop=vm.runInContext('APP_CATALOG',box);
+    assert.ok(desktop.some(app=>app.screen==='wallet'&&app.ready));
+    assert.ok(!desktop.some(app=>app.screen==='discover'),'no duplicate Discover/Moments app on desktop');
     assert.ok(html.includes('data-lp-screen="wallet"'));
     assert.ok(html.includes('data-lp-open="discover"'),'Moments remains inside chat Discover tab');
     assert.ok(html.includes('吱付宝'));
@@ -471,14 +471,19 @@ test('cancelled file picker preserves chat, draft and scroll with a short return
     assert.equal(box.api.filePickerReturning(),false);
 });
 
-test('Discover owns moment composer, Me owns sticker upload and persona, contacts has no explanatory group',()=>{
+test('Moments, profile, and chat settings have separate navigation',()=>{
     const box=runtime();box.document.createElement=()=>({innerHTML:''});
     const html=box.api.makeUI().innerHTML;
     const section=name=>html.split('data-lp-screen="'+name+'"')[1].split('</section>')[0];
     const me=section('me'),discover=section('discover'),contacts=section('contacts');
-    assert.ok(!me.includes('data-lp="momentsPost"'));assert.ok(me.includes('data-lp="stickerUpload"'));assert.ok(me.includes('data-lp="myPersona"'));
-    assert.ok(me.includes('data-lp-open="settings"'));assert.ok(me.includes('data-lp-open="theme"'));
-    assert.ok(discover.includes('data-lp="momentsFeed"'));assert.ok(discover.includes('data-lp="momentsText"'));
+    assert.doesNotMatch(me,/data-lp="(?:momentsPost|stickerUpload|myPersona)"/);
+    assert.doesNotMatch(me,/data-lp-open="(?:settings|theme)"/);
+    assert.match(me,/data-lp-open="meProfile"/);
+    assert.match(me,/data-lp-open="meSettings"/);
+    assert.match(html,/data-lp-screen="meProfile"[\s\S]*?data-lp="myPersona"/);
+    assert.match(discover,/data-lp="momentsFeed"/);
+    assert.match(discover,/data-lp="momentCamera"/);
+    assert.match(html,/data-lp="momentComposer"[\s\S]*?data-lp="momentsText"/);
     assert.ok(!contacts.includes('storyPeopleList'));assert.ok(!html.includes('不代表已经拥有联系方式'));assert.ok(!html.includes('data-emoji='));assert.ok(!html.includes('npcScanAllWorlds'));
 });
 

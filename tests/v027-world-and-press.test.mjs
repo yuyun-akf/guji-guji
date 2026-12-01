@@ -26,7 +26,7 @@ function setup(withModel=false){
  let db={storyTime:'2026-11-16T20:00',contacts:[],messages:[],qunxing:{
   accounts:[
    {id:'official',name:'林知远',handle:'@official',source:'manual',followers:46127300,
-    subject:{type:'primary',name:'林知远'},operatorMode:'team'},
+    subject:{type:'primary',name:'林知远'},operatorMode:'team',publicFigure:true},
    {id:'secret',name:'路过的人',handle:'@secret',source:'manual',followers:32,
     subject:{type:'primary',name:'林知远'},identityVisibility:'private',operatorMode:'self'}],
   following:[],posts:[],generated:{feeds:{home:[initial]},attempted:{world:true}}
@@ -60,8 +60,7 @@ function setup(withModel=false){
 }
 
 test('v0.27 starts with cached posts, simple button press and centered outcomes',()=>{
- assert.equal(manifest.version,'0.36.3');
- assert.ok(index.includes("weibo.js?v=0.36.3"));
+ assert.ok(index.includes(`import('./weibo.js?v=${manifest.version}')`));
  assert.ok(css.includes('filter:brightness(.84)!important'));
  assert.ok(css.includes('top:50%!important'));
  assert.ok(css.includes('margin:0 13px 14px!important'));
@@ -114,7 +113,7 @@ test('same-character official/private accounts remain separate, and private bind
  const secret=h.app.normalize({author:'路过的人',handle:'@secret',text:'日常',
   comments:[{name:'甲',text:'嗯'},{name:'乙',text:'好的'}]},'world');
  assert.equal(official.authorId,'official');
- assert.equal(secret.authorId,'secret');
+ assert.equal(secret,null,'the private non-public account does not appear in generated recommendations');
  assert.equal(h.app.publicAccountInfo(accounts[1]).includes('林知远'),false);
  assert.equal(h.app.publicAccountInfo(accounts[0]).includes('工作室'),true);
 });

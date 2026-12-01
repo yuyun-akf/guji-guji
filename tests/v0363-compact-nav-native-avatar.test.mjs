@@ -9,6 +9,7 @@ const index=read('index.js'),album=read('album.js'),
 
 test('module syntax and bootstrap version agree with the manifest',()=>{
  const manifest=JSON.parse(read('manifest.json'));
+ assert.match(manifest.version,/^\d+\.\d+\.\d+$/);
  assert.ok(bootstrap.includes("const VERSION = '"+manifest.version+"'"));
  assert.ok(bootstrap.includes("index.js?v="+manifest.version+"'"));
  for(const module of ['memory','weibo','album','groups','shopping','takeout'])

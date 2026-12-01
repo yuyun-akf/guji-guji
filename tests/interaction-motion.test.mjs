@@ -4,7 +4,6 @@ import {readFileSync} from 'node:fs';
 
 const index=readFileSync(new URL('../index.js',import.meta.url),'utf8');
 const style=readFileSync(new URL('../style.css',import.meta.url),'utf8');
-const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url),'utf8'));
 const begin=index.indexOf('/* Shared interaction system for every GujiGuji app.');
 const end=index.indexOf('let phoneInteraction=null;',begin);
 assert.ok(begin>=0&&end>begin,'inline universal interaction controller exists');
@@ -46,10 +45,14 @@ function harness(selectedMode='standard',reducedMotion=false){
  const instance=factory({getRoot:()=>root,getNodes:()=>nodes,getMode:()=>selectedMode});
  return {instance,root,nodes,listeners,panel,screen,tile};
 }
-test('all ten open apps use the shared event and page transition system',()=>{
+test('all available desktop apps use the shared event and page transition system',()=>{
  const start=index.indexOf('const APP_CATALOG=['),end=index.indexOf('const APP_ICONS=',start);
  assert.ok(start>=0&&end>start);
- assert.equal((index.slice(start,end).match(/ready:true/g)||[]).length,10);
+ const catalog=new Function(index.slice(start,end)+'return APP_CATALOG;')();
+ const destinations=catalog.filter(app=>app.ready).map(app=>app.screen);
+ assert.ok(destinations.includes('memory'));
+ for(const screen of destinations)assert.ok(index.includes(`data-lp-screen="${screen}"`),screen);
+ assert.match(index,/tile\.dataset\.lpOpen=app\.screen/);
  assert.match(index,/phoneInteraction\.bind\(root\)/);
  assert.match(index,/phoneInteraction\?\.navigate\(\{previous,screen,origin:source\}\)/);
  assert.match(index,/sourceTile:activeScreen==='home'\?button:null/);
@@ -57,7 +60,6 @@ test('all ten open apps use the shared event and page transition system',()=>{
  assert.match(index,/data-lp="interactionFeedback"/);
  assert.match(style,/\.lp-app-portal/);
  assert.match(style,/\.lp-press-bounce/);
- assert.equal(manifest.version,'0.36.3');
 });
 test('pointer and keyboard controls shade while held and flash after click',()=>{
  const h=harness();h.instance.bind(h.root);

@@ -18,7 +18,9 @@ function harness(){
   writeData:async(_,d)=>{delete d.__contactId;ctx.chatMetadata.st_little_phone_v1=d;},
   phoneGenerate:async(_,opts)=>{
    calls++;
-   if(opts.systemPrompt.includes('自主发帖'))return '今天的拍摄顺利结束。';
+   if(opts.task==='autonomy')return JSON.stringify({
+    text:'今天的拍摄顺利结束。',comments:[{name:'路人甲',text:'期待成片'},{name:'路人乙',text:'辛苦了'}]
+   });
    return JSON.stringify({posts:Array.from({length:5},(_,i)=>({
     author:i===0?'林知远':'网友'+i,handle:i===0?'@sample_account':'@'+i,
     text:'公开动态 '+i,likes:i,comments:[{name:'路人',text:'测试评论'},{name:'路人乙',text:'另一条评论'}]

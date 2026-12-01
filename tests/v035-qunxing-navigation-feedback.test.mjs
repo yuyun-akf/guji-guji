@@ -7,10 +7,9 @@ const index=read('index.js'),weibo=read('weibo.js'),album=read('album.js'),
  css=read('style.css'),bootstrap=read('bootstrap.js');
 const manifest=JSON.parse(read('manifest.json'));
 
-test('v0.36.3 release and navigational entrypoints',()=>{
- assert.equal(manifest.version,'0.36.3');
- assert.match(bootstrap,/index\.js\?v=0\.35\.0/);
- for(const item of ['album','groups','weibo'])assert.ok(index.includes(item+'.js?v=0.36.3'));
+test('release and navigational entrypoints',()=>{
+ assert.ok(bootstrap.includes(`import('./index.js?v=${manifest.version}')`));
+ for(const item of ['album','groups','weibo'])assert.ok(index.includes(`import('./${item}.js?v=${manifest.version}')`));
  for(const path of ['index.js','weibo.js','album.js','groups.js','bootstrap.js'])
   assert.doesNotThrow(()=>new Function(read(path).replace(/^export /gm,'')));
  assert.match(weibo,/\['新建账号','settingsScan'\]/);

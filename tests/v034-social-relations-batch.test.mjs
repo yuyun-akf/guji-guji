@@ -7,11 +7,10 @@ const index=read('index.js'),album=read('album.js'),groups=read('groups.js'),
  weibo=read('weibo.js'),bootstrap=read('bootstrap.js'),css=read('style.css');
 const manifest=JSON.parse(read('manifest.json'));
 
-test('v0.36.3 cache keys, module syntax and all new controls',()=>{
- assert.equal(manifest.version,'0.36.3');
- assert.match(bootstrap,/index\.js\?v=0\.35\.0/);
+test('cache keys, module syntax and all new controls',()=>{
+ assert.ok(bootstrap.includes(`import('./index.js?v=${manifest.version}')`));
  for(const module of ['album','groups','weibo'])
-  assert.ok(index.includes(module+'.js?v=0.36.3'));
+  assert.ok(index.includes(`import('./${module}.js?v=${manifest.version}')`));
  for(const source of [index,album,groups,weibo,bootstrap])
   assert.doesNotThrow(()=>new Function(source.replace(/^export /gm,'')));
  const controls=['profileTabDetails','profileTabRelation','profileRelationPane','relationAuto',
@@ -82,7 +81,7 @@ test('album portable template, safety permissions, isolated manual and JSON/ZIP 
 });
 
 test('groups use actor quote IDs, manage records and allow invite; Qunxing random batch uses saved character accounts',()=>{
- for(const token of ['lp-group-chat-feed','lp-group-sender-avatar','lp-group-reply-quote','lp-group-invite',
+ for(const token of ['lp-group-chat-feed','lp-group-sender-avatar','lp-inline-quote','lp-group-compose-quote','lp-group-invite',
   'lp-group-record-actions','newBatch','delete-group','clear-records','copy-records','export-records'])
   assert.ok(groups.includes(token),token);
  assert.match(groups,/最多8条/);
@@ -100,6 +99,8 @@ test('group replies resolve to earlier messages from the same generation batch',
   append(...xs){this.children.push(...xs);}
   prepend(...xs){this.children.unshift(...xs);}
   replaceChildren(...xs){this.children=[...xs];}
+  setAttribute(){}
+  addEventListener(){}
  }
  const document={createElement:tag=>new N(tag),createTextNode:txt=>({textContent:txt})};
  const create=new Function('document','structuredClone',groups.replace(/^export /gm,'')+'return createGroupsModule;')(document,structuredClone);

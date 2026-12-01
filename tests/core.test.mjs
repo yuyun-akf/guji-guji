@@ -100,7 +100,7 @@ test('a reply started before a memory edit cannot restore the older archive', as
     assert.equal(saved.messages.at(-1).text,'稍后见');
 });
 
-test('phone opens into a launcher with one send-and-generate action', () => {
+test('phone opens into a launcher with one chat composer action', () => {
     sandbox.document = { createElement: () => ({ innerHTML: '', id: '' }) };
     const html = makeUI().innerHTML;
     assert.match(html, /data-lp-screen="home"/);
@@ -108,16 +108,15 @@ test('phone opens into a launcher with one send-and-generate action', () => {
     assert.match(html, /data-lp-screen="diagnostics"/);
     assert.match(html, /data-lp="homeLogCount"/);
     assert.match(html, /data-lp="diagnosticState"/);
-    assert.match(html, /data-lp="send"[^>]*>发送/);
+    assert.match(html, /data-lp="send"[^>]*disabled>生成/);
     assert.match(html, /data-lp="floatingLauncher"/);
     assert.match(html, /<dialog class="lp-panel"/);
     assert.equal((html.match(/data-lp="send"/g) || []).length, 1);
     assert.equal((html.match(/data-lp="generate"/g) || []).length, 0);
     assert.match(html, /相册/);
-    assert.match(html, /待开发/);
 });
 
-test('pressing send saves one player message and automatically generates one reply', async () => {
+test('the same composer action sends a draft and generates only on a separate click', async () => {
     let generationCount = 0;
     let saveCount = 0;
     const chatMetadata = { st_little_phone_v1: { ...newData(), friendship: { state: 'friends' } } };
@@ -130,7 +129,7 @@ test('pressing send saves one player message and automatically generates one rep
         async generateRaw() { generationCount += 1; return '收到了。'; },
     };
     const runtime = {
-        console, Date, structuredClone,
+        console, Date, structuredClone, Event,
         setInterval: () => 1,
         clearInterval: () => {},
         setTimeout,
@@ -139,24 +138,35 @@ test('pressing send saves one player message and automatically generates one rep
     };
     vm.createContext(runtime);
     vm.runInContext(`${source}
-      render = () => {};
+      render = updateBusy;
       renderMessages = () => {};
-      updateBusy = () => {};
       mounted = true;
-      nodes = { input: {value: '你好呀'}, quotedPreview: {}, morePanel: {}, emojiPanel: {}, status: {dataset: {}}, diagnosticState: {textContent: ''} };
+      nodes = {
+          input: {value: '你好呀', dispatchEvent() {}}, send: {}, time: {},
+          quotedPreview: {}, morePanel: {}, emojiPanel: {}, status: {dataset: {}}, diagnosticState: {}
+      };
+      updateBusy();
       globalThis.sendOnce = send;
-      globalThis.readText = () => nodes.input.value;
+      globalThis.composer = nodes;
       globalThis.logs = diagnostics;
     `, runtime);
-    // A rapid second click must not duplicate the player message or the API call.
+    assert.equal(runtime.composer.send.textContent, '发送');
     await Promise.all([runtime.sendOnce(), runtime.sendOnce()]);
-    const data = ctx.chatMetadata.st_little_phone_v1;
+    assert.equal(generationCount, 0);
+    assert.equal(saveCount, 1);
+    assert.equal(ctx.chatMetadata.st_little_phone_v1.messages.length, 1);
+    assert.equal(runtime.composer.input.value, '');
+    assert.equal(runtime.composer.send.textContent, '生成');
+    assert.equal(runtime.composer.send.disabled, false);
+
+    await Promise.all([runtime.sendOnce(), runtime.sendOnce()]);
+    const {messages}=ctx.chatMetadata.st_little_phone_v1;
     assert.equal(generationCount, 1);
     assert.equal(saveCount, 2);
-    assert.deepEqual(data.messages.map(message => message.from), ['user', 'character']);
-    assert.equal(data.messages[0].text, '你好呀');
-    assert.equal(data.messages[1].text, '收到了。');
-    assert.equal(runtime.readText(), '');
+    assert.deepEqual(Array.from(messages, message=>[message.from,message.text]), [
+        ['user','你好呀'], ['character','收到了。']
+    ]);
+    assert.equal(runtime.composer.send.disabled, true);
     assert.equal(runtime.logs.some(entry => entry.stage === '生成成功'), true);
 });
 
@@ -397,10 +407,9 @@ test('modal entirely outside the viewport produces a visible diagnostic error', 
 test('diagnostic bootstrap is the manifest entry and exposes lifecycle hooks', () => {
     const manifest = JSON.parse(readFileSync(resolve(testRoot, '../manifest.json'), 'utf8'));
     const bootstrap = readFileSync(resolve(testRoot, '../bootstrap.js'), 'utf8');
-    assert.equal(manifest.version, '0.36.3');
     assert.equal(manifest.minimum_client_version, '1.18.0');
     assert.equal(manifest.js, 'bootstrap.js');
-    assert.match(bootstrap, /import\('\.\/index\.js\?v=0\.35\.0'\)/);
+    assert.ok(bootstrap.includes(`import('./index.js?v=${manifest.version}')`));
     assert.match(bootstrap, /export function onActivate\(/);
     assert.match(bootstrap, /export function onEnable\(/);
     assert.match(bootstrap, /export function onDisable\(/);
@@ -434,7 +443,7 @@ test('phone preset entry selection only reads requested prompt content', async (
 });
 test('phone preset selection persists independently from the active host preset', async () => {
     let saves=0;
-    const ctx={characterId:0,characters:[{name:'角色甲'}],chatMetadata:{st_little_phone_v1:{...newData(),config:{presetSource:'B'}}},saveMetadata:async()=>{saves++;},getPresetManager:()=>({
+    const ctx={characterId:0,characters:[{name:'角色甲'}],chatMetadata:{st_little_phone_v1:{...newData(),config:{selectionMode:'manual',presetSource:'B'}}},saveMetadata:async()=>{saves++;},getPresetManager:()=>({
         getAllPresets:()=>['A','B'],
         getSelectedPresetName:()=> 'A',
         getCompletionPresetByName:name=>({prompts:[{identifier:'p',name:name,content:'text'}]}),
@@ -460,7 +469,7 @@ test('phone preset selection persists independently from the active host preset'
     await runtime.refresh();
     assert.equal(presetSource.value,'B','the saved phone setting beats the host active A');
     assert.deepEqual(presetSource.options.map(option=>option.value),['','A','B']);
-    assert.match(fixture.presetInfo.textContent,/默认使用原预设中已启用的条目/);
+    assert.match(fixture.presetInfo.textContent,/使用本角色保存的配置/);
     presetSource.value='A';runtime.changePreset();
     await runtime.waitForConfig();
     assert.equal(ctx.chatMetadata.st_little_phone_v1.config.presetSource,'A');
@@ -556,14 +565,15 @@ test('a keyword in the pending private-chat turn keeps its worldbook entry withi
     assert.doesNotMatch(backgroundPrompt,/沈遥是角色早就认识的同学/);
 });
 test('worldbook checkboxes render multiple choices and persist selections together',async()=>{
-    const previousDocument=sandbox.document,previousWindow=sandbox.window;
+    const previousDocument=sandbox.document,previousWindow=sandbox.window,previousTimeout=sandbox.setTimeout;
     const element=tag=>({tag,children:[],dataset:{},textContent:'',checked:false,
         append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
-    const ctx={characterId:0,characters:[{name:'角色甲'}],chatMetadata:{st_little_phone_v1:{...newData(),config:{worldBooks:['天气书'],worldEntries:[{book:'天气书',id:'a'}]}}},
+    const ctx={characterId:0,characters:[{name:'角色甲'}],chatMetadata:{st_little_phone_v1:{...newData(),config:{selectionMode:'manual',worldBooks:['天气书'],worldEntries:[{book:'天气书',id:'a'}]}}},
         getWorldInfoNames:()=>['天气书','人物书'],saveMetadata:async()=>{}};
     const fixture={worldBookList:element('div'),openWorldPicker:element('button'),worldSelectionSummary:element('div'),diagnosticState:element('div')};
     try {
         sandbox.document={createElement:element};
+        sandbox.setTimeout=()=>0;
         sandbox.window={SillyTavern:{getContext:()=>ctx}};
         sandbox.fixtureNodes=fixture;
         vm.runInContext('nodes=fixtureNodes',sandbox);
@@ -577,7 +587,10 @@ test('worldbook checkboxes render multiple choices and persist selections togeth
         assert.equal(JSON.stringify(ctx.chatMetadata.st_little_phone_v1.config.worldBooks),JSON.stringify(['天气书','人物书']));
         assert.equal(ctx.chatMetadata.st_little_phone_v1.config.worldEntries[0].id,'a');
         assert.match(fixture.openWorldPicker.textContent,/2 本/);
-    }finally{sandbox.document=previousDocument;sandbox.window=previousWindow;vm.runInContext('nodes=null',sandbox);}
+    }finally{
+        sandbox.document=previousDocument;sandbox.window=previousWindow;sandbox.setTimeout=previousTimeout;
+        vm.runInContext('nodes=null',sandbox);
+    }
 });
 test('naturally flowing clock retains same-minute messages, respects jumps and evening-vs-late-night',()=>{
     const data={...newData(),storyTime:'2026-01-18T17:41',messages:[]};
@@ -750,7 +763,7 @@ test('messenger has messages, contacts, requests, profile, settings and import/e
     for (const page of ['chatList','contacts','requests','profile','chat','chatOptions']) {
         assert.match(html,new RegExp('data-lp-screen="' + page + '"'));
     }
-    for (const control of ['exportChat','copyChat','importChat','deleteChat','clearChat','avatarCharFile','avatarUserFile']) {
+    for (const control of ['exportChat','copyChat','importChat','deleteChat','clearChat','avatarCharFile','myAvatarUpload']) {
         assert.ok(html.includes('data-lp="' + control + '"'));
     }
     assert.doesNotMatch(html,/data-lp="activity"/);
@@ -973,7 +986,7 @@ test('role-scoped phone selections survive a new chat and stay isolated from ano
         extensionSettings:{},chatMetadata:{st_little_phone_v1:{...newData(),config:{
             presetSource:'旧预设',worldBooks:['旧书'],worldEntries:[{book:'旧书',id:'1'}]}}},
         saveSettingsDebounced:()=>{settingsSaves++;},saveMetadata:async()=>{}};
-    const runtime={console,Date,structuredClone,window:{SillyTavern:{getContext:()=>ctx}}};
+    const runtime={console,Date,structuredClone,setTimeout:()=>0,window:{SillyTavern:{getContext:()=>ctx}}};
     vm.createContext(runtime);
     vm.runInContext(source+`
         globalThis.phoneConfigTest={
@@ -1019,7 +1032,7 @@ test('photos bypass generateRaw and are transmitted intact to the active multimo
     assert.equal(payload.messages[1].content[1].type,'image_url');
     assert.equal(payload.messages[1].content[1].image_url.url,image);
     await assert.rejects(vm.runInContext('phoneGenerate',sandbox)(
-        {...ctx,ChatCompletionService:{}},{prompt},{config:{api:{mode:'inherit'}}}),/多模态请求接口/);
+        {...ctx,ChatCompletionService:{}},{prompt},{config:{api:{mode:'inherit'}}}),/酒馆未开放照片请求接口/);
     assert.doesNotMatch(raw,/图片发送需使用支持视觉输入的独立 API/);
 });
 

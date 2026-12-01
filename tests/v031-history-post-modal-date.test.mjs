@@ -5,6 +5,7 @@ import {readFileSync} from 'node:fs';
 const paths=['index.js','weibo.js','style.css','bootstrap.js','manifest.json'];
 const files=Object.fromEntries(paths.map(p=>[p,readFileSync(new URL('../'+p,import.meta.url),'utf8')]));
 const weibo=files['weibo.js'],css=files['style.css'];
+const {version}=JSON.parse(files['manifest.json']);
 const slice=(text,a,b)=>{
  const start=text.indexOf(a),end=text.indexOf(b,start+a.length);
  assert.ok(start>=0&&end>start,'source anchors exist: '+a);
@@ -13,10 +14,9 @@ const slice=(text,a,b)=>{
 const dates=new Function(slice(weibo,' function storyMoment(',' const FOLLOWER_FACTORS=')+
  'return {storyMoment,postTimestamp,historyMomentFor};')();
 
-test('v0.35.0: all modules load with cache-busted matching version',()=>{
- assert.equal(JSON.parse(files['manifest.json']).version,'0.35.0');
- assert.match(files['bootstrap.js'],/index\.js\?v=0\.35\.0/);
- assert.match(files['index.js'],/weibo\.js\?v=0\.35\.0/);
+test('all modules load with cache-busted matching version',()=>{
+ assert.ok(files['bootstrap.js'].includes(`import('./index.js?v=${version}')`));
+ assert.ok(files['index.js'].includes(`import('./weibo.js?v=${version}')`));
  for(const file of ['index.js','weibo.js','bootstrap.js'])
   assert.doesNotThrow(()=>new Function(files[file].replace(/^export /gm,'')));
 });
@@ -74,7 +74,9 @@ test('AI historical generation reports immediately without navigating, and requi
  assert.doesNotMatch(block,/category:'历史公开动态'/);
  assert.match(block,/finally\{\s*state\.historyGenerating=false;/);
  const render=slice(weibo,' function render(){',' async function followPost(');
- assert.match(render,/if\(state\.adminHistoryAccount&&state\.historyStatus\)n\.weiboFeedback\.textContent=state\.historyStatus/);
+ const feedback=slice(weibo,' const feedback=s=>{',' function reset(');
+ assert.match(feedback,/nodes\(\)\.weiboFeedback\.textContent=\/正在\|加载中\|生成中\|刷新中\|读取中\/\.test\(s\)\?s:''/);
+ assert.match(feedback,/api\.notifyInteraction\?\.\(s,kind\)/);
  assert.match(render,/renderAccountHistoryManager\(n\.weiboDetail\)/);
 });
 

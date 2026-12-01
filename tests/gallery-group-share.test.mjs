@@ -11,10 +11,9 @@ const parseModule=source=>new Function(source.replace(/^export /gm,''));
 
 test('all new JS modules parse and release version is consistent',()=>{
  for(const source of [code,weibo,album,groups])assert.doesNotThrow(()=>parseModule(source));
- assert.equal(manifest.version,'0.36.3');
- assert.match(code,/album\.js\?v=0\.35\.0/);
- assert.match(code,/groups\.js\?v=0\.35\.0/);
- assert.match(code,/weibo\.js\?v=0\.35\.0/);
+ assert.ok(code.includes(`import('./album.js?v=${manifest.version}')`));
+ assert.ok(code.includes(`import('./groups.js?v=${manifest.version}')`));
+ assert.ok(code.includes(`import('./weibo.js?v=${manifest.version}')`));
 });
 test('API list excludes modules that never use a model',()=>{
  const list=code.slice(code.indexOf('const PHONE_API_TARGETS=['),code.indexOf('const API_TARGET_IDS=',code.indexOf('const PHONE_API_TARGETS=[')));
@@ -24,7 +23,7 @@ test('API list excludes modules that never use a model',()=>{
   assert.doesNotMatch(list,new RegExp("\\['"+task+"'"));
 });
 test('a character-card album is shared between its chats but not another character',()=>{
- const begin=code.indexOf('function characterPhotos('),end=code.indexOf('function galleryPeople(',begin);
+ const begin=code.indexOf('const ALBUM_IMAGE_RE='),end=code.indexOf('function galleryPeople(',begin);
  assert.ok(begin>=0&&end>begin);
  const library=new Function('qunxingAccountCardKey','context','SETTINGS_KEY',code.slice(begin,end)+'return {characterPhotos,saveCharacterPhotos};')(
   c=>c.characterKey,()=>null,'gujiguji');
@@ -37,11 +36,11 @@ test('a character-card album is shared between its chats but not another charact
  assert.equal(library.characterPhotos(ctxB).length,1);
  assert.equal(library.characterPhotos(ctxB)[0].description,'照片中有雾蓝色头发');
  assert.equal(library.characterPhotos(ctxC).length,0);
- assert.throws(()=>library.saveCharacterPhotos([{...photo,image:'data:image/jpeg;base64,'+'A'.repeat(4000001)}],ctxA),/上限/);
+ assert.throws(()=>library.saveCharacterPhotos([{...photo,image:'data:image/jpeg;base64,'+'A'.repeat(12_000_001)}],ctxA),/上限/);
  assert.equal(library.characterPhotos(ctxB).length,1);
 });
 test('album save failure restores previously saved photos',()=>{
- const start=code.indexOf('function characterPhotos('),end=code.indexOf('function galleryPeople(',start);
+ const start=code.indexOf('const ALBUM_IMAGE_RE='),end=code.indexOf('function galleryPeople(',start);
  const lib=new Function('qunxingAccountCardKey','context','SETTINGS_KEY',code.slice(start,end)+'return {characterPhotos,saveCharacterPhotos};')(
   c=>c.characterKey,()=>null,'gujiguji');
  const album={id:'old',image:'data:image/jpeg;base64,AAAA'};
@@ -94,7 +93,7 @@ test('groups preserve a shared-post snapshot inside the current story, without a
   galleryPeople:()=>[],isPhoneFriend:()=>true,contactCharacter:()=>({}),
   phoneGenerate:async()=>{calls++;throw Error('share must not call AI');}
  };
- const controller=factory(api);
+ const controller=factory()(api);
  const post={id:'p2',author:'作者A',text:'原帖内容',image:'data:image/png;base64,AAAA'};
  await controller.shareToGroup('g1',post);
  assert.equal(calls,0);
@@ -106,7 +105,8 @@ test('Qunxing keeps repost separate from sharing to chat or groups',()=>{
  assert.match(weibo,/control\('分享','shareMenu'/);
  assert.match(weibo,/api\.sharePost\?\.\(p\)/);
  assert.match(weibo,/publishAlbumPhoto\(photo,caption\)/);
- assert.match(weibo,/photo\.owner!=='user'\|\|photo\.access!=='public'/);
- assert.match(weibo,/\[\[photo:照片ID\]\]/);
+ assert.match(weibo,/if\(photo\?\.access!=='public'\|\|typeof photo\.image!=='string'\)\s*throw Error/);
+ assert.match(weibo,/"photoId":"可选的公开素材ID"/);
+ assert.match(weibo,/\(api\.publicPhotos\?\.\(\)\|\|\[\]\)\.find\(photo=>photo\.id===clean\(p\.photoId,100\)\)/);
  assert.match(album,/createAlbumModule/);
 });

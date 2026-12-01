@@ -9,11 +9,10 @@ const bootstrap=readFileSync(new URL('../bootstrap.js',import.meta.url),'utf8');
 const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.url),'utf8'));
 const section=(start,end)=>index.slice(index.indexOf(start),index.indexOf(end,index.indexOf(start)));
 
-test('v0.36.3: scripts parse with matching dynamic import and manifest versions',()=>{
- assert.equal(manifest.version,'0.36.3');
+test('scripts parse with matching dynamic import and manifest versions',()=>{
  for(const src of [index,groups,bootstrap])assert.doesNotThrow(()=>new Function(src.replace(/^export /gm,'')));
- assert.match(bootstrap,/index\.js\?v=0\.35\.0/);
- assert.match(index,/groups\.js\?v=0\.35\.0/);
+ assert.ok(bootstrap.includes(`import('./index.js?v=${manifest.version}')`));
+ assert.ok(index.includes(`import('./groups.js?v=${manifest.version}')`));
 });
 
 test('unbounded pins persist independently for private conversations and group chats',async()=>{
@@ -38,15 +37,18 @@ test('unbounded pins persist independently for private conversations and group c
 
 test('group direct-open supports one-back return to inbox while directory keeps its own back',()=>{
  class Element{
-  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.style={};this.className='';this.value='';}
+  constructor(tag){this.tagName=tag;this.children=[];this.dataset={};this.style={};this.className='';this.value='';this.classList={add(){}};}
   append(...nodes){this.children.push(...nodes);}
   replaceChildren(...nodes){this.children=[...nodes];}
+  setAttribute(){}
+  addEventListener(){}
  }
  const document={createElement:tag=>new Element(tag),createTextNode:text=>text};
  const data={groupChats:[{id:'g1',name:'寝室群',members:['c1','c2'],messages:[]}]};
  const host=new Element('div');
  const create=new Function('document',groups.replace(/^export /gm,'')+'return createGroupsModule;')(document);
- const module=create({getNodes:()=>({groupsContent:host}),context:()=>({chatMetadata:{}}),
+ const ctx={chatMetadata:{}};
+ const module=create({getNodes:()=>({groupsContent:host}),context:()=>ctx,
   readRootData:()=>data,galleryPeople:()=>[{id:'c1',name:'同学甲'},{id:'c2',name:'同学乙'}],
   isPhoneFriend:()=>true});
  module.open({groupId:'g1',origin:'messages'});

@@ -9,7 +9,7 @@ const manifest=JSON.parse(readFileSync(new URL('../manifest.json',import.meta.ur
 function story(){
  const ctx={characterId:0,chatId:'test',chatMetadata:{}};
  let db={storyTime:'2026-11-16T20:00',contacts:[],messages:[],qunxing:{
-  accounts:[{id:'actor',name:'林知远',source:'manual',followers:46127300}],posts:[],following:[]}};
+  accounts:[{id:'actor',name:'林知远',source:'manual',followers:46127300,publicFigure:true}],posts:[],following:[]}};
  const code=weibo.replace('export function createWeiboModule','function createWeiboModule')
   .replace('return {open,render,','return {action,normalize,open,render,');
  const make=new Function('document','structuredClone',code+'\nreturn createWeiboModule;')(
@@ -19,8 +19,7 @@ function story(){
  return {app,data:()=>db};
 }
 test('v0.25 cache markers and no-obstruction top-center feedback',()=>{
- assert.equal(manifest.version,'0.36.3');
- assert.match(index,/weibo\.js\?v=0\.35\.0/);
+ assert.ok(index.includes(`import('./weibo.js?v=${manifest.version}')`));
  assert.match(css,/lpTouchRipple 450ms/);
  assert.match(css,/lpLikeParticle 420ms/);
  assert.match(css,/lpCheckDraw 300ms/);

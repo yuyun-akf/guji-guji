@@ -13,6 +13,10 @@ function element(tag){
   children,childNodes:children,
   append(...items){children.push(...items);},
   replaceChildren(...items){children.splice(0,children.length,...items);},
+  querySelectorAll(selector){
+   assert.equal(selector,'[data-wb-managed-search]');
+   return children.filter(item=>item.dataset.wbManagedSearch!==undefined);
+  },
   setAttribute(name,value){this[name]=value;},
   addEventListener(){},
   classList:{add(){},remove(){},contains(){return false;},toggle(){}}};
@@ -24,7 +28,7 @@ function story(){
    {id:'weather',name:'沪上气象小助手',followers:530000,source:'follow'}],
   posts:[],following:[],settings:{autoEnabled:false,autoEveryMinutes:180,nearbyHint:''}}};
  const source=weibo.replace('export function createWeiboModule','function createWeiboModule')
-  .replace('return {open,render,','return {renderSettings,card,action,open,render,');
+  .replace('return {open,render,','return {renderSettingsAccounts,card,action,open,render,');
  const make=new Function('document','structuredClone',source+'\nreturn createWeiboModule;')(
   {createElement:element,createTextNode:text=>({textContent:text}),visibilityState:'visible'},
   value=>JSON.parse(JSON.stringify(value)));
@@ -33,22 +37,21 @@ function story(){
   selectedCharacter:()=>({name:'林知远'}),currentPersona:()=>({name:'我'})});
  return {app,db:()=>root};
 }
-test('v0.36.3 uses a consistent cache key and full-width API reload control',()=>{
- assert.equal(manifest.version,'0.36.3');
- assert.match(index,/weibo\.js\?v=0\.35\.0/);
+test('uses a consistent cache key and full-width API reload control',()=>{
+ assert.ok(index.includes(`import('./weibo.js?v=${manifest.version}')`));
  assert.match(index,/data-lp="apiReloadModels"/);
  assert.match(css,/\[data-lp="apiReloadModels"\]\s*\{[^}]*width:100%/);
 });
 test('account management uses exactly two rows; four buttons always stay in one action grid',()=>{
  const {app,db}=story(),parent=element('section');
- app.renderSettings(parent,db().qunxing);
+ app.renderSettingsAccounts(parent,db().qunxing);
  const cards=parent.children.filter(x=>x.className.includes('lp-wb-managed-account'));
  assert.equal(cards.length,2);
  for(const card of cards){
   assert.equal(card.children.length,2);
   assert.ok(card.children[0].className.includes('lp-wb-managed-identity'));
   assert.deepEqual(card.children[1].children.map(x=>x.textContent),
-   ['主页','编辑','历史帖管理','删除']);
+   ['主页','编辑','管理动态','删除']);
  }
  assert.match(css,/grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/);
 });
