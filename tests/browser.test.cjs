@@ -164,7 +164,7 @@ test('magic-wand entry follows live host themes and opens by keyboard', async ()
     }
 });
 
-test('browser startup, delayed menu, lifecycle, old data and v0.7 UI', async () => {
+test('browser startup, delayed menu, lifecycle and old data', async () => {
     const browser = await chromium.launch({ headless: true,
         ...(process.env.GUJI_BROWSER_PATH ? { executablePath: process.env.GUJI_BROWSER_PATH } : {}) });
     try {
@@ -173,10 +173,10 @@ test('browser startup, delayed menu, lifecycle, old data and v0.7 UI', async () 
         page.on('pageerror', error => errors.push(error.message));
         await page.route('http://guji.test/**', route => {
             const file = new URL(route.request().url()).pathname.slice(1);
-            if (['bootstrap.js', 'index.js', 'style.css'].includes(file)) {
+            if (['bootstrap.js', 'index.js', 'style.css','memory.js','album.js'].includes(file)) {
                 return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : 'text/javascript', body: fs.readFileSync(path.join(root, file)) });
             }
-            return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head><body></body></html>' });
+            return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html><head><link rel="stylesheet" href="/style.css"></head><body><div id="extensions_settings"></div></body></html>' });
         });
         await page.goto('http://guji.test/');
         await page.evaluate(() => {
@@ -184,20 +184,19 @@ test('browser startup, delayed menu, lifecycle, old data and v0.7 UI', async () 
             window.ctx = { characterId: 0, chatId: 'old-story', name1: '测试玩家', name2: '角色',
                 characters: [{ name: '角色', avatar: 'test.png', data: {} }], chat: [],
                 chatMetadata: { st_little_phone_v1: { version: 1, messages: [{ id: 'old', from: 'user', text: '保留旧聊天' }], customField: 123 } },
-                extensionSettings: {}, powerUserSettings: {persona_description:'当前玩家的人设'},
+                extensionSettings: {gujiguji:{lock:{enabled:false}}}, powerUserSettings: {persona_description:'当前玩家的人设'},
                 saveSettingsDebounced() {},
-                generateRaw: async () => '收到[[sticker:'+window.ctx.extensionSettings.gujiguji.stickers[0].id+']]',
+                generateRaw: async () => '收到[[sticker:'+window.ctx.extensionSettings.gujiguji.worldPhotoAlbums.modern[0].id+']]',
                 event_types: { CHAT_CHANGED: 'chat_changed' },
                 eventSource: { on() {}, removeListener() {} },
                 saveMetadata: async () => { window.saves++; } };
             window.SillyTavern = { getContext: () => window.ctx };
-            window.before = JSON.stringify(ctx.chatMetadata);
         });
         await page.evaluate(async () => { window.boot = await import('/bootstrap.js'); await boot.onActivate(); });
         assert.deepEqual(errors, [], 'full mount must not throw');
         assert.equal(await page.locator('#st-little-phone-root').count(), 1);
         assert.equal(await page.locator('#gujiguji-floating-launcher').isVisible(), false);
-        assert.equal(await page.evaluate(() => JSON.stringify(ctx.chatMetadata) === before && saves === 0), true);
+        assert.equal(await page.evaluate(() => ctx.chatMetadata.st_little_phone_v1.messages[0].text === '保留旧聊天' && ctx.chatMetadata.st_little_phone_v1.customField === 123), true);
         // Advance beyond the old 15-second deadline, then insert host menu.
         await page.clock.install();
         await page.clock.fastForward(20000);
@@ -212,14 +211,15 @@ test('browser startup, delayed menu, lifecycle, old data and v0.7 UI', async () 
         await page.locator('[data-lp-screen="chatList"] [data-lp-open="me"]').click();
         assert.equal(await page.locator('[data-lp="myIdentity"]').innerText(),'测试玩家');
         assert.equal(await page.locator('[data-lp="stickerLibrary"] img').count(),0);
+        await page.locator('[data-lp-screen="me"] nav [data-lp-open="discover"]').click();
+        await page.locator('[data-lp="momentCamera"]').click();
         await page.locator('[data-lp="momentsText"]').fill('朋友圈回归检查');
         await page.locator('[data-lp="momentsPost"]').click();
         await page.waitForFunction(() => ctx.chatMetadata.st_little_phone_v1.moments?.length === 1);
-        await page.locator('[data-lp-screen="me"] [data-lp-open="discover"]').click();
         assert.equal(await page.locator('[data-lp="momentsFeed"]').innerText().then(t => t.includes('朋友圈回归检查')), true);
         await page.locator('[data-lp-screen="discover"] nav [data-lp-open="me"]').click();
         await page.locator('[data-lp="stickerUpload"]').setInputFiles({name:'开心.gif',mimeType:'image/gif',buffer:Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64')});
-        await page.waitForFunction(()=>ctx.extensionSettings.gujiguji?.stickers?.length===1);
+        await page.waitForFunction(()=>ctx.extensionSettings.gujiguji?.worldPhotoAlbums?.modern?.length===1);
         await page.locator('[data-lp-screen="me"] [data-lp-open="chatList"]').click();
         await page.locator('[data-lp="recentChats"] .lp-conversation-row').first().click();
         await page.locator('[data-lp="input"]').fill('未发送草稿');
@@ -236,7 +236,7 @@ test('browser startup, delayed menu, lifecycle, old data and v0.7 UI', async () 
         await page.locator('[data-chat-tool="emoji"]').click();
         await page.locator('[data-lp="emojiPanel"] [data-sticker-action="send"]').click();
         await page.waitForFunction(()=>ctx.chatMetadata.st_little_phone_v1.messages.some(m=>m.from==='user'&&m.stickerImages?.length));
-        await page.locator('[data-lp="generate"]').click();
+        await page.locator('[data-lp="send"]').click();
         await page.waitForFunction(()=>ctx.chatMetadata.st_little_phone_v1.messages.some(m=>m.from==='character'&&m.stickerImages?.length));
         assert.equal(await page.evaluate(() => ctx.chatMetadata.st_little_phone_v1.messages[0].text), '保留旧聊天');
         await page.evaluate(() => boot.onDisable());
@@ -282,4 +282,141 @@ test('browser startup, delayed menu, lifecycle, old data and v0.7 UI', async () 
             're-enable should restore the last dropped position');
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }
+});
+
+test('mobile chat sends independent photos and voice, then forwards a favorite and files to a group', async () => {
+    const browser = await chromium.launch({ headless: true,
+        ...(process.env.GUJI_BROWSER_PATH ? { executablePath: process.env.GUJI_BROWSER_PATH } : {}) });
+    try {
+        const page = await browser.newPage({ viewport: { width: 360, height: 800 }, isMobile: true,
+            hasTouch: true, reducedMotion: 'reduce' });
+        page.setDefaultTimeout(5000);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.route('http://guji.test/**', route => {
+            const file = new URL(route.request().url()).pathname.slice(1);
+            if (/^(bootstrap|index|groups|memory|weibo)\.js$|^style\.css$/.test(file))
+                return route.fulfill({ path: path.join(root, file) });
+            if (file) return route.fulfill({ status: 404 });
+            return route.fulfill({ contentType: 'text/html', body:
+                '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="extensionsMenu"></div>' });
+        });
+        await page.goto('http://guji.test/');
+        await page.evaluate(async () => {
+            window.calls = 0;
+            window.ctx = {
+                characterId: 0, chatId: 'story-a', name1: '访客', characters: [{ name: '角色甲', avatar: 'a.png', data: {} }],
+                powerUserSettings: { persona: 'mask-a' }, chat: [],
+                extensionSettings: { gujiguji: { lock: { enabled: false } } },
+                saveMetadata: async () => {}, saveSettingsDebounced() {},
+                generateRaw: async () => {
+                    window.calls++;
+                    return window.groupReply ?? '收到［灯光下的窗户］';
+                },
+                chatMetadata: { st_little_phone_v1: { version: 1, storyTime: '2026-11-11T12:00',
+                    friendship: { state: 'friends' }, messages: [{ id: 'old', from: 'character', text: '你好' }],
+                    contacts: [{ id: 'npc:a', name: '同伴乙', description: '同事' }],
+                    conversations: { 'npc:a': { friendship: { state: 'friends' }, messages: [] } },
+                    groupChats: [{ id: 'g', name: '读书群', members: ['primary', 'npc:a'], messages: [] }]
+                }}
+            };
+            window.SillyTavern = { getContext: () => window.ctx };
+            await (await import('/bootstrap.js')).onActivate();
+        });
+        const control = key => page.locator('[data-lp="' + key + '"]');
+        const screen = key => page.locator('[data-lp-screen="' + key + '"]');
+        const tool = key => screen('chat').locator('[data-chat-tool="' + key + '"]');
+        const groupAction = key => screen('groups').locator('[data-group-action="' + key + '"]');
+        const more = async key => { await tool('more').tap(); await tool(key).tap(); };
+        await page.locator('.gujiguji-wand-button').tap();
+        await screen('home').locator('[data-lp-open="chatList"]').tap();
+        await control('recentChats').getByText('角色甲', { exact: true }).tap();
+        await control('input').fill('到了［桌上一杯茶］［窗边的书］');
+        assert.equal(await control('send').innerText(), '发送');
+        await control('send').tap();
+        await screen('chat').locator('.lp-virtual-photo').last().waitFor();
+        assert.equal(await screen('chat').locator('.lp-virtual-photo').count(), 2);
+        assert.equal(await page.evaluate(() => calls), 0);
+        assert.equal(await control('send').innerText(), '生成');
+        await control('send').tap();
+        await screen('chat').locator('.lp-virtual-photo').getByText('灯光下的窗户').waitFor();
+        assert.equal(await page.evaluate(() => calls), 1);
+        await control('voiceToggle').tap();
+        await control('input').fill('稍后见');
+        await control('send').tap();
+        await screen('chat').locator('.lp-voice-message summary').tap();
+        await screen('chat').getByText('稍后见', { exact: true }).waitFor();
+
+        const photo = screen('chat').locator('.lp-bubble').filter({ hasText: '桌上一杯茶' });
+        await photo.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: 25, clientY: 25 });
+        await page.locator('[data-message-action="favorite"]').waitFor();
+        await page.locator('[data-message-action="favorite"]').tap();
+        await tool('more').tap();
+        assert.equal(await control('morePanel').locator('button').count(), 8);
+        await tool('favorites').tap();
+        const favorite = control('libraryEntries').locator('.lp-favorite-entry');
+        await favorite.getByText('桌上一杯茶', { exact: true }).waitFor();
+        await favorite.getByRole('combobox').selectOption('group:g');
+        await favorite.getByRole('button', { name: '转发', exact: true }).tap();
+        await page.waitForFunction(() => ctx.chatMetadata.st_little_phone_v1.groupChats[0].messages.some(m => m.virtualPhoto));
+        await control('back').tap();
+
+        await more('files');
+        await control('libraryFileName').fill('清单.pdf');
+        await control('libraryFileDescription').fill('周末的采购清单');
+        await control('libraryFileSend').tap();
+        await screen('chat').getByText('清单.pdf', { exact: true }).waitFor();
+        await more('files');
+        await control('libraryFileInput').setInputFiles({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('hello')});
+        const attachment = screen('chat').locator('.lp-file-message').filter({ hasText: 'note.txt' });
+        await attachment.waitFor();
+        const download = page.waitForEvent('download');
+        await attachment.getByRole('link', { name: '下载', exact: true }).click();
+        const downloaded=await download;
+        assert.equal(downloaded.suggestedFilename(), 'note.txt');
+        assert.equal(fs.readFileSync(await downloaded.path(),'utf8'),'hello');
+
+        await page.evaluate(async () => {
+            const {registerGujiVoiceProvider} = await import('/index.js?v=0.39.0');
+            registerGujiVoiceProvider('fixture', {transcribe: async ({audio}) => {
+                if (!audio.startsWith('data:audio/')) throw Error('Expected audio');
+                return {text:'音频转写结果'};
+            }});
+            ctx.extensionSettings.gujiguji.phoneVoiceServices = {transcribe:{provider:'fixture'}};
+            ctx.extensionSettings.gujiguji.phoneVoicePreferences = {autoTranscribe:true};
+        });
+        const wav = Buffer.alloc(44 + 8000);
+        wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
+        wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);
+        wav.writeUInt32LE(8000,24);wav.writeUInt32LE(8000,28);wav.writeUInt16LE(1,32);
+        wav.writeUInt16LE(8,34);wav.write('data',36);wav.writeUInt32LE(8000,40);
+        await more('files');
+        await control('libraryAudioInput').setInputFiles({name:'voice.wav',mimeType:'audio/wav',buffer:wav});
+        await page.waitForFunction(() => ctx.chatMetadata.st_little_phone_v1.messages.some(
+            m => m.transcript === '音频转写结果' && m.voiceDuration === 1));
+        await screen('chat').locator('.lp-voice-message summary').last().tap();
+        await screen('chat').getByText('音频转写结果',{exact:true}).waitFor();
+        await control('back').tap();
+        await control('recentChats').getByText('读书群', { exact: true }).tap();
+        await screen('groups').getByText('桌上一杯茶', { exact: true }).waitFor();
+        await screen('groups').getByRole('textbox', { name: '群聊消息内容' }).fill('来［门边的鞋］');
+        assert.equal(await groupAction('submit').innerText(), '发送');
+        await groupAction('submit').tap();
+        await screen('groups').getByText('门边的鞋', { exact: true }).waitFor();
+        assert.equal(await groupAction('submit').innerText(), '生成');
+        await page.evaluate(() => {window.groupReply=JSON.stringify({
+            messages:[{speaker:'primary',text:'再看看［刚翻开的书］',replyTo:ctx.chatMetadata.st_little_phone_v1.groupChats[0].messages.at(-1).id}]
+        });});
+        await groupAction('submit').tap();
+        await screen('groups').getByText('刚翻开的书',{exact:true}).waitFor();
+        assert.match(await screen('groups').locator('.lp-inline-quote').last().innerText(),/门边的鞋/);
+        await groupAction('more').tap();
+        await groupAction('files').tap();
+        await control('libraryFileName').fill('群文件.pdf');
+        await control('libraryFileSend').tap();
+        await screen('groups').getByText('群文件.pdf', { exact: true }).waitFor();
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
 });

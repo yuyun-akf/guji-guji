@@ -1,5 +1,11 @@
 # 回归记录
 
+## v0.39.0 — 2026-12-01
+
+- 新增账号和媒体回归覆盖角色卡／人设隔离、手动头像继承、群星写入失败回滚、旧账号删除后不复活、照片顺序／引用／撤回、私聊与群聊记忆隔离，以及 TTS 和 STT 适配器。全套 Node 回归共 315 项，257 项通过。58 项失败均存在于升级前基线，基线的另外 2 项失败已修复。
+- Chromium 浏览器测试 4 项通过，覆盖移动触摸长按收藏、私聊与群聊转发、真实文件下载字节、音频时长和模拟服务商自动转写。也验证了旧数据、启动入口、相册和扩展启停。
+- 在隔离的 SillyTavern 1.19.0 实例验证扩展发现、魔法棒打开、私聊虚拟照片写入和重新加载、同角色跨存档账号继承与聊天隔离。检查了 SillyDroid 的 WebView 文件选择和 data URL 下载处理；仍需 Android 真机验证。外部 TTS／STT 服务由适配器接入，回归使用本地测试适配器。 [SillyTavern 1.19.0](https://github.com/SillyTavern/SillyTavern/tree/1.19.0) · [SillyDroid 下载实现](https://github.com/jialmaster/SillyDroid/blob/725b5938ab17e1f8181b375affc4a23588f8845b/android-tavern/feature/main/src/main/kotlin/com/jm/sillydroid/feature/main/ui/home/download/BrowserDownloadController.kt)
+
 ## v0.10.0 — 2026-11-15
 
 - 六色设计、纯色 SVG 图标、日志警示三角形、微博报纸图标、首页状态文案移除、锁屏、滑动桌面、用户排序、自然时间推进、红包／转账同状态同色及红包 24 小时退回保留。

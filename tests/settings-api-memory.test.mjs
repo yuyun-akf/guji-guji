@@ -58,7 +58,7 @@ function memoryHarness(intervalDays=1,contacts=false){
 test('the desktop opens the independent memory app and Settings offers a tutorial',()=>{
  const settings=html.split('data-lp-screen="memory"')[0];
  const groups=[...settings.matchAll(/data-settings-category="([^"]+)"/g)].map(x=>x[1]);
- assert.deepEqual(groups,['system','api','chat','presets','tutorial']);
+ assert.deepEqual(groups,['system','voice','api','chat','presets','tutorial']);
  assert.doesNotMatch(settings,/data-lp-open="memory"/);
  assert.match(settings,/data-settings-nav="tutorial"[^>]*><span>使用教程/);
  assert.match(index,/key:'memory',screen:'memory',name:'往昔'/);

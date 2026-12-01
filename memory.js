@@ -20,12 +20,15 @@ export function createPhoneMemoryModule(api){
  function feedback(message,type='info'){api.notifyInteraction?.(message,type);}
  function contacts(d){
   return [{id:'main',name:api.primaryName?.()||'主角色'},
-   ...(d.contacts||[]).map(c=>({id:c.id,name:c.remark||c.name||'联系人'}))];
+   ...(d.contacts||[]).map(c=>({id:c.id,name:c.remark||c.name||'联系人'})),
+   ...(Array.isArray(d.groupChats)?d.groupChats:[]).map(g=>({id:'group:'+g.id,name:g.remark||g.name||'群聊'}))];
  }
  function threads(d){
-  return contacts(d).map(contact=>{
-   const messages=(contact.id==='main'?d.messages:d.conversations?.[contact.id]?.messages)||[];
-   return {...contact,messages:api.cleanPhoneHistory?.(messages)||messages.slice()};
+  const list=contacts(d),speakers=Object.fromEntries(list.map(person=>[person.id,person.name]));
+  return list.map(contact=>{
+   const group=contact.id.startsWith('group:')?d.groupChats.find(g=>'group:'+g.id===contact.id):null;
+   const messages=(group?.messages||(contact.id==='main'?d.messages:d.conversations?.[contact.id]?.messages))||[];
+   return {...contact,group:Boolean(group),speakers,messages:api.cleanPhoneHistory?.(messages)||messages.slice()};
   });
  }
  function* unreadParts(thread,cursor,defaultTime){
@@ -37,8 +40,10 @@ export function createPhoneMemoryModule(api){
    if(found>=0&&found<messages.length){index=found;offset=Math.max(0,+cursor.offset||0);}
   }else if(Number.isInteger(cursor)&&cursor>=0&&cursor<=messages.length)index=cursor;
   for(;index<messages.length;index++,offset=0){
-   const m=messages[index],text=String(m?.text||'').trim();
-   if(!['user','character'].includes(m?.from)||m.sticker||!text)continue;
+   const m=messages[index];
+   if(!m||m.recalledAt||!m.from||m.from==='system'||!thread.group&&!['user','character'].includes(m.from)||m.sticker)continue;
+   const text=String(api.messageQuoteText?.(m)||m.text||'').trim();
+   if(!text)continue;
    const time=String(m.storyTime||defaultTime||'').slice(0,16);
    while(offset<text.length){
     let end=Math.min(text.length,offset+1500);
@@ -59,7 +64,7 @@ export function createPhoneMemoryModule(api){
    pending.sort((a,b)=>a.part.time.localeCompare(b.part.time));
    const item=pending.shift(),{thread,part}=item;
    if(byThread.size===5&&!byThread.has(thread.id))continue;
-   const line=JSON.stringify({thread:thread.id,time:part.time,role:part.from,speaker:part.from==='user'?persona:thread.name,text:part.text});
+   const line=JSON.stringify({thread:thread.id,time:part.time,role:part.from==='user'?'user':'character',speaker:part.from==='user'?persona:thread.group?(thread.speakers[part.from==='primary'?'main':part.from]||'群成员'):thread.name,text:part.text});
    if(size+line.length+1>BATCH_CHARS)break;
    lines.push(line);size+=line.length+1;
    next[thread.id]=part.cursor;

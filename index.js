@@ -142,7 +142,7 @@ let chatPhotoDrafts=[];
 let clockTicker=null;
 let clockTickBusy=false;
 const weiboState={scope:'',posts:[],trending:[],tab:'feed',loading:false,selectedId:'',generationId:0};
-const SCREENS = new Set(['profileRole','lock', 'home', 'weibo', 'wallet', 'shopping', 'takeout', 'album', 'groups', 'sharePicker', 'shareViewer', 'chat', 'chatList', 'contacts', 'requests', 'profile', 'addNpc', 'discoverNpc', 'discover', 'me', 'chatOptions', 'chatRecords', 'contactManage', 'meProfile', 'meSettings', 'momentHistory', 'roleFriends', 'momentCompose', 'settings', 'diagnostics', 'calendar', 'theme', 'memory', 'presetPicker', 'worldPicker']);
+const SCREENS = new Set(['profileRole','lock', 'home', 'weibo', 'wallet', 'shopping', 'takeout', 'album', 'groups', 'chatLibrary', 'sharePicker', 'shareViewer', 'chat', 'chatList', 'contacts', 'requests', 'profile', 'addNpc', 'discoverNpc', 'discover', 'me', 'chatOptions', 'chatRecords', 'contactManage', 'meProfile', 'meSettings', 'momentHistory', 'roleFriends', 'momentCompose', 'settings', 'diagnostics', 'calendar', 'theme', 'memory', 'presetPicker', 'worldPicker']);
 
 function context() {
     try {
@@ -1261,7 +1261,7 @@ async function identifyAlbumPhotos(images,names,isSticker=false,ctx=context()){
 async function loadAlbumController(){
  if(albumController)return albumController;
  if(albumLoadPromise)return albumLoadPromise;
- albumLoadPromise=import('./album.js?v=0.38.2').then(mod=>{
+ albumLoadPromise=import('./album.js?v=0.39.0').then(mod=>{
   albumController=mod.createAlbumModule({context,getNodes:()=>nodes,
    sharedPhotos:()=>characterPhotos(),saveSharedPhotos:saveCharacterPhotos,
    safetyWarningDisabled:()=>context()?.extensionSettings?.[SETTINGS_KEY]?.albumSafetyWarningDisabled===true,
@@ -1283,11 +1283,12 @@ async function loadAlbumController(){
 async function loadGroupsController(){
  if(groupsController)return groupsController;
  if(groupsLoadPromise)return groupsLoadPromise;
- groupsLoadPromise=import('./groups.js?v=0.38.3').then(mod=>{
+ groupsLoadPromise=import('./groups.js?v=0.39.0').then(mod=>{
   groupsController=mod.createGroupsModule({context,getNodes:()=>nodes,readRootData,writeData,galleryPeople,
    isPhoneFriend,contactCharacter,phoneGenerate,stripModelReasoning,notifyInteraction,openSharedPost,encodeAvatarPhoto,
    stickerLibrary:()=>stickerLibrary(context()),stickerPrompt,chooseStickerCandidates,parseMessageStickers,renderLegacyPhoneSticker,
    messageQuoteText,visiblePhoneMessageText,canRecallMessage,recallPhoneMessage,renderVoiceMessage,
+   splitVirtualPhotos,renderChatMedia,attachMessageHold,saveChatFavorite,openChatLibrary,phoneAccountScope,phoneMemoryText,
    refreshChatList:()=>{if(mounted&&nodes&&selectedCharacter(context()))renderChatLists(context(),contactCharacter(context()),readData(context()));},
    userPhoneName:()=>phoneUserDisplayName(context()),
    memberRelationship:id=>phoneRelationshipPrompt(context(),id),
@@ -1860,35 +1861,163 @@ function qunxingAccountCardKey(ctx=context()){
   ?'avatar:'+avatar+':name:'+name
   :'character:'+String(ctx.characterId)+':name:'+name;
 }
+function phonePersonaId(ctx) {
+    const settings=ctx?.powerUserSettings||{};
+    let selected='';
+    try {selected=document.querySelector('#user_avatar_block .selected[data-avatar-id]')?.getAttribute('data-avatar-id');}
+    catch { /* Lightweight hosts may not expose the persona panel. */ }
+    const names=Object.keys(settings.personas||{}).filter(id=>settings.personas[id]===ctx?.name1);
+    return String(selected||settings.persona||ctx?.chatMetadata?.persona||(names.length===1?names[0]:'')||'name:'+String(ctx?.name1||'我'));
+}
+
+function phoneAccountScope(ctx=context()) {
+    const character=selectedCharacter(ctx);
+    const avatar=String(character?.avatar||character?.data?.avatar||'').trim();
+    const card=avatar&&avatar!=='none'&&avatar!=='default'?'avatar:'+avatar:qunxingAccountCardKey(ctx);
+    return card?JSON.stringify([card,phonePersonaId(ctx)]):'';
+}
+
+function npcAccountKey(contact,contacts=[]) {
+    const name='npc:'+String(contact.name||'').normalize('NFKC').trim().toLowerCase();
+    // Some old saves contain multiple manually added NPCs with the same name.
+    return contacts.filter(person=>'npc:'+String(person.name||'').normalize('NFKC').trim().toLowerCase()===name).length>1
+        ?name+':'+contact.id:name;
+}
+
+function savePhoneAccountStore(ctx,store) {
+    if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')
+        throw Error('当前酒馆未提供可用的扩展设置保存接口');
+    const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
+    const previous=settings.phoneAccountProfiles;
+    settings.phoneAccountProfiles=store;
+    try {ctx.saveSettingsDebounced();}
+    catch(error){
+        if(previous===undefined)delete settings.phoneAccountProfiles;
+        else settings.phoneAccountProfiles=previous;
+        throw error;
+    }
+}
+
+let lastAccountRead=null;
+function readPhoneAccounts(ctx=context()) {
+    const key=phoneAccountScope(ctx);
+    if(!key)return {};
+    const settings=ctx?.extensionSettings?.[SETTINGS_KEY]||{};
+    const store=settings.phoneAccountProfiles||{};
+    const saved=store.scopes?.[key]||{};
+    const card=qunxingAccountCardKey(ctx);
+    const raw=ctx?.chatMetadata?.[DATA_KEY];
+    const storyKey=JSON.stringify([card,String(ctx.chatId??'')]);
+    const revision=[ctx.chatMetadata,settings.phoneAccountProfiles,key,storyKey,raw?.avatars,raw?.primaryRemark,
+        raw?.contacts,raw?.conversations,raw?.qunxing?.profile,raw?.qunxing?.accounts,
+        settings.phoneUserNames,settings.phoneBios,settings.qunxingRoleAccounts];
+    if(lastAccountRead&&revision.every((value,index)=>value===lastAccountRead.revision[index]))return lastAccountRead.accounts;
+    const owners=store.legacyOwners||{};
+    const storyAllowed=!owners[storyKey]||owners[storyKey]===key;
+    const cardAllowed=!owners[card]||owners[card]===key;
+    const story=storyAllowed?raw:undefined;
+    const legacyAccounts=cardAllowed?settings.qunxingRoleAccounts?.[card]:undefined;
+    const {profile,accounts:localAccounts}=story?.qunxing||{};
+    const legacyProfile=Object.fromEntries(Object.entries(profile||{}).filter(([,value])=>Boolean(value)));
+    const hasLegacyProfile=Object.keys(legacyProfile).length>0;
+    const people=Object.fromEntries(Object.entries(saved.people||{}));
+    const mergePerson=(id,fields)=>{
+        const present=Object.fromEntries(Object.entries(fields).filter(([,value])=>typeof value==='string'&&value));
+        if(Object.keys(present).length)people[id]={...present,...people[id]};
+    };
+    mergePerson('user',{avatar:story?.avatars?.user,name:settings.phoneUserNames?.[phonePersonaId(ctx)]||
+        settings.phoneUserNames?.[String(ctx?.name1||'我')],bio:cardAllowed?settings.phoneBios?.[card]?.user:undefined});
+    mergePerson('primary',{avatar:story?.avatars?.character,remark:story?.primaryRemark,
+        bio:cardAllowed?settings.phoneBios?.[card]?.['person:'+getCharacterName(selectedCharacter(ctx))]:undefined});
+    const contacts=Array.isArray(story?.contacts)?story.contacts.filter(c=>c?.id?.startsWith?.('npc:')):[];
+    for(const contact of contacts){
+        mergePerson(npcAccountKey(contact,contacts),{name:contact.name,description:contact.description,
+            personality:contact.personality,remark:contact.remark,avatar:story.conversations?.[contact.id]?.avatars?.character,
+            bio:cardAllowed?settings.phoneBios?.[card]?.['person:'+contact.name]:undefined});
+    }
+    const accounts=new Map((Array.isArray(saved.accounts)?saved.accounts:[]).map(account=>[account.id,account]));
+    const source=Array.isArray(legacyAccounts)?legacyAccounts:Array.isArray(localAccounts)?localAccounts:[];
+    const deleted=new Set(saved.deletedAccounts||[]);
+    for(const account of source){
+        if(account?.source==='manual'&&typeof account.id==='string'&&!deleted.has(account.id)&&!accounts.has(account.id))
+            accounts.set(account.id,account);
+    }
+    const shared={
+        ...saved,people,
+        ...(hasLegacyProfile?{profile:{...legacyProfile,...saved.profile}}:{}),
+        ...(saved.accounts||Array.isArray(legacyAccounts)||Array.isArray(localAccounts)&&source.some(a=>a?.source==='manual')?{accounts:[...accounts.values()]}:{})
+    };
+    const hasLegacyStory=Boolean(story&&(story.avatars?.user||story.avatars?.character||story.primaryRemark||
+        contacts.length||hasLegacyProfile||localAccounts?.some?.(a=>a?.source==='manual')));
+    const hasLegacyCard=Boolean(cardAllowed&&(Array.isArray(legacyAccounts)||settings.phoneBios?.[card]));
+    const claimsStory=hasLegacyStory&&!owners[storyKey],claimsCard=hasLegacyCard&&!owners[card];
+    const migrated=(hasLegacyStory||hasLegacyCard||Object.keys(people).length)&&JSON.stringify(shared)!==JSON.stringify(saved);
+    if((migrated||claimsStory||claimsCard)&&typeof ctx?.saveSettingsDebounced==='function'){
+        try {savePhoneAccountStore(ctx,{...store,scopes:{...store.scopes,[key]:shared},
+            legacyOwners:{...owners,...(claimsStory?{[storyKey]:key}:{}),...(claimsCard?{[card]:key}:{})}});}
+        catch(error){recordError('继承账号资料',error);return shared;}
+    }
+    revision[1]=ctx.extensionSettings?.[SETTINGS_KEY]?.phoneAccountProfiles;
+    lastAccountRead={revision,accounts:shared};
+    return shared;
+}
+
+function updatePhoneAccounts(ctx,update) {
+    const key=phoneAccountScope(ctx);
+    if(!key)throw Error('请先选择单人角色聊天');
+    const previous=readPhoneAccounts(ctx);
+    const store=ctx.extensionSettings?.[SETTINGS_KEY]?.phoneAccountProfiles||{};
+    savePhoneAccountStore(ctx,{...store,scopes:{...store.scopes,[key]:update(previous)}});
+}
+
 function sharedQunxingAccounts(ctx=context()){
- const key=qunxingAccountCardKey(ctx);
- const byCharacter=ctx?.extensionSettings?.[SETTINGS_KEY]?.qunxingRoleAccounts;
- if(!key||!byCharacter||!Object.prototype.hasOwnProperty.call(byCharacter,key))return null;
- const list=byCharacter[key];
- return Array.isArray(list)?list.filter(a=>a&&a.source==='manual'&&typeof a.id==='string'):[];
+    return readPhoneAccounts(ctx).accounts??null;
 }
-function saveSharedQunxingAccounts(accounts,ctx=context()){
- const key=qunxingAccountCardKey(ctx);
- if(!key||!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')
-  throw Error('无法保存角色卡的群星账号：扩展设置接口不可用');
- const list=Array.isArray(accounts)?accounts.filter(a=>a?.source==='manual'&&typeof a.id==='string')
-  .map(a=>({...a,source:'manual'})).slice(0,90):[];
- const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
- const groups=settings.qunxingRoleAccounts||={};
- if(JSON.stringify(groups[key])===JSON.stringify(list))return true;
- const previous=groups[key];groups[key]=list;
- try{ctx.saveSettingsDebounced();}
- catch(error){if(previous===undefined)delete groups[key];else groups[key]=previous;throw error;}
- return true;
+
+async function commitSharedQunxingProfiles(ctx,changes,writeStory) {
+    const key=phoneAccountScope(ctx);
+    const previous=readPhoneAccounts(ctx);
+    const updated={...previous,...changes};
+    if(changes.accounts){
+        const ids=new Set(changes.accounts.map(account=>account.id));
+        const deleted=new Set(previous.deletedAccounts||[]);
+        for(const account of previous.accounts||[])if(!ids.has(account.id))deleted.add(account.id);
+        for(const id of ids)deleted.delete(id);
+        updated.deletedAccounts=[...deleted];
+    }
+    updatePhoneAccounts(ctx,()=>updated);
+    try {await writeStory();}
+    catch(error){
+        const store=ctx.extensionSettings[SETTINGS_KEY].phoneAccountProfiles;
+        const current=store?.scopes?.[key];
+        if(current){
+            const restored={...current};
+            const fields=[...Object.keys(changes),...(changes.accounts?['deletedAccounts']:[])];
+            for(const field of fields){
+                if(current[field]!==updated[field])continue;
+                if(previous[field]===undefined)delete restored[field];
+                else restored[field]=previous[field];
+            }
+            try {savePhoneAccountStore(ctx,{...store,scopes:{...store.scopes,[key]:restored}});}
+            catch(rollback){recordError('恢复群星账号资料',rollback);}
+        }
+        throw error;
+    }
 }
-function ensureSharedQunxingAccounts(ctx=context()){
- if(sharedQunxingAccounts(ctx)!==null)return;
- const local=ctx?.chatMetadata?.[DATA_KEY]?.qunxing?.accounts;
- const legacy=Array.isArray(local)?local.filter(a=>a?.source==='manual'):[];
- if(!legacy.length)return;
- try{saveSharedQunxingAccounts(legacy,ctx);}
- catch(error){recordError('继承已保存的群星账号',error);}
+
+function phoneContactAccountKey(ctx,id) {
+    if(id===PRIMARY_CONTACT_ID||id==='user')return id;
+    const contacts=ctx?.chatMetadata?.[DATA_KEY]?.contacts||[];
+    const person=contacts.find?.(contact=>contact?.id===id);
+    return person?npcAccountKey(person,contacts.filter(Boolean)):id;
 }
+
+function editPhoneAccount(ctx,id,fields) {
+    const key=phoneContactAccountKey(ctx,id);
+    updatePhoneAccounts(ctx,previous=>({...previous,
+        people:{...previous.people,[key]:{...previous.people?.[key],...fields}}}));
+}
+
 /* A numeric count is used only when explicitly stated in the character data. */
 function explicitAccountFollowers(text){
  const input=String(text||'').slice(0,22000);
@@ -2426,11 +2555,23 @@ function restoreAutomaticPhoneSelections(){
 function readRootData(ctx) {
     const value=ctx?.chatMetadata?.[DATA_KEY];
     const base=(!value||value.version!==1||!Array.isArray(value.messages))?newData():value;
+    const accounts=readPhoneAccounts(ctx).people||{};
+    const contacts=Array.isArray(base.contacts)?base.contacts.filter(c=>c&&typeof c.id==='string'&&c.id.startsWith('npc:')):[];
+    const avatars={...base.avatars};
+    if(phoneAccountScope(ctx)&&ctx?.extensionSettings){
+        avatars.user=accounts.user?.avatar||'';
+        avatars.character=accounts.primary?.avatar||'';
+    }
     return {
-        ...base,
+        ...base,avatars,
+        primaryRemark:accounts.primary?.remark??(ctx?.extensionSettings?'':base.primaryRemark),
         config:{...(base.config||{}),...effectivePhoneSelections(ctx,base.config)},
         friendship:FRIEND_STATES.has(base.friendship?.state)?base.friendship:(value?{state:'friends'}:{state:'stranger'}),
-        contacts:Array.isArray(base.contacts)?base.contacts.filter(c=>c&&typeof c.id==='string'&&c.id.startsWith('npc:')):[],
+        contacts:contacts.map(contact=>{
+            const {name,description,personality,remark}=accounts[npcAccountKey(contact,contacts)]||{};
+            return {...contact,name:name??contact.name,description:description??contact.description,
+                personality:personality??contact.personality,remark:remark??contact.remark};
+        }),
         conversations:base.conversations&&typeof base.conversations==='object'&&!Array.isArray(base.conversations)?base.conversations:{}
     };
 }
@@ -2566,7 +2707,10 @@ function readData(ctx,contactId=activeContactId) {
         friendEvents:Array.isArray(conversation.friendEvents)?conversation.friendEvents:[],
         chatDeleted:conversation.chatDeleted===true,
         contactAccess:conversation.contactAccess||'',
-        avatars:{...root.avatars,...conversation.avatars}
+        avatars:{...root.avatars,...conversation.avatars,user:root.avatars?.user,
+            character:ctx?.extensionSettings&&phoneAccountScope(ctx)
+                ?readPhoneAccounts(ctx).people?.[phoneContactAccountKey(ctx,contactId)]?.avatar||''
+                :conversation.avatars?.character||''}
     };
 }
 function getContactInfo(ctx,id=activeContactId) {
@@ -2869,6 +3013,22 @@ async function writeData(ctx,data,{savePhoneMemory=false}={}) {
         if (data.avatars?.user) payload.avatars.user=data.avatars.user;
         else delete payload.avatars.user;
     }
+    if(ctx.extensionSettings&&phoneAccountScope(ctx)){
+        if(previous?.avatars)payload.avatars=previous.avatars;
+        else delete payload.avatars;
+        if(previous?.primaryRemark!==undefined)payload.primaryRemark=previous.primaryRemark;
+        else delete payload.primaryRemark;
+        const oldContacts=new Map((previous?.contacts||[]).filter(Boolean).map(contact=>[contact.id,contact]));
+        payload.contacts=payload.contacts?.map(contact=>{
+            const old=oldContacts.get(contact.id);
+            return old?{...contact,name:old.name,description:old.description,personality:old.personality,remark:old.remark}:contact;
+        })||[];
+        if(id!==PRIMARY_CONTACT_ID){
+            const thread=payload.conversations[id],legacy=previous?.conversations?.[id]?.avatars;
+            if(legacy)thread.avatars=legacy;
+            else delete thread.avatars;
+        }
+    }
     preserveLatestQunxingFeeds(previous,payload);
     if(!savePhoneMemory){
         if(previous?.phoneMemory)payload.phoneMemory=previous.phoneMemory;
@@ -2890,13 +3050,14 @@ async function writeData(ctx,data,{savePhoneMemory=false}={}) {
 }
 
 function captureSession(ctx) {
-    return { metadata: ctx.chatMetadata, characterId: ctx.characterId, groupId: ctx.groupId, contactId: activeContactId, lifecycleToken };
+    return { metadata: ctx.chatMetadata, characterId: ctx.characterId, groupId: ctx.groupId, contactId: activeContactId, accountScope:phoneAccountScope(ctx), lifecycleToken };
 }
 
 function sameSession(snapshot) {
     const ctx = context();
     return Boolean(mounted && ctx && lifecycleToken === snapshot.lifecycleToken && ctx.chatMetadata === snapshot.metadata
-        && ctx.characterId === snapshot.characterId && ctx.groupId === snapshot.groupId && activeContactId === snapshot.contactId);
+        && ctx.characterId === snapshot.characterId && ctx.groupId === snapshot.groupId && activeContactId === snapshot.contactId
+        && (!snapshot.accountScope||phoneAccountScope(ctx)===snapshot.accountScope));
 }
 
 function getCharacterName(char) {
@@ -3268,7 +3429,7 @@ function mainlineStructuredEvents(rootData){
         /^(?:shopping|takeout|service)\.(?:paid|refunded)$/.test(evt.type))
         .slice(-8).map(evt=>evt.storyTime+' · '+evt.detail);
     const facts=[...events,...friends,...appEvents].filter(Boolean);
-    return facts.length?'【咕叽咕机已确认的事件】\n'+facts.join('\n')+
+    return facts.length?'【咕机已确认的事件】\n'+facts.join('\n')+
         '\n以上是手机中已经完成的事件，不代表玩家还要重复操作。角色仅知道自己参与或已被告知的部分。':'';
 }
 function mainlineHistory(rootData,ctx=context()) {
@@ -3281,9 +3442,9 @@ function mainlineHistory(rootData,ctx=context()) {
         .sort((a,b)=>String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
         .slice(-18);
     if(!messages.length)return '';
-    const lines=messages.map(message=>`${message.storyTime || '未知时间'} · ${message.name} · ${message.from==='user'?personaName(ctx):'角色'}：${message.text.slice(0,250)}`);
+    const lines=messages.map(message=>`${message.storyTime || '未知时间'} · ${message.name} · ${message.from==='user'?personaName(ctx):'角色'}：${messageQuoteText(message).slice(0,250)}`);
     // Kept short and factual; never inject mobile messages into the actual host chat array.
-    return clipContext('【咕叽咕机手机经历（独立于正文消息）】\n以下仅为玩家选择同步的手机聊天记录。请根据正文时间线与已知关系判断是否适用；不可改写玩家的正文行为，也不能把手机事件当作正文里已经表演过的情节。\n'+lines.join('\n'),4200);
+    return clipContext('【咕机手机经历（独立于正文消息）】\n以下仅为玩家选择同步的手机聊天记录。请根据正文时间线与已知关系判断是否适用；不可改写玩家的正文行为，也不能把手机事件当作正文里已经表演过的情节。\n'+lines.join('\n'),4200);
 }
 
 
@@ -3291,7 +3452,7 @@ function phoneMemoryText(data,contactId='',maxChars=4800,query=''){
  const entries=Array.isArray(data?.phoneMemory?.entries)?data.phoneMemory.entries:[];
  const target=contactId===PRIMARY_CONTACT_ID?'main':contactId;
  const now=String(data?.storyTime||'').replace(' ','T');
- const relevant=entries.filter(e=>e?.contactId&&e.contactId!=='private-review'&&(!target||e.contactId===target)
+ const relevant=entries.filter(e=>e?.contactId&&e.contactId!=='private-review'&&(target?e.contactId===target:!e.contactId.startsWith('group:'))
   &&typeof e.text==='string'&&e.text.trim()&&(!now||String(e.through||e.to||'').replace(' ','T')<=now)).reverse();
  const pinned=relevant.filter(e=>e.pinned===true),ordinary=relevant.filter(e=>e.pinned!==true);
  const terms=new Set();
@@ -3648,10 +3809,93 @@ function isAutomaticPhotoText(message) {
     const hasPhoto=message.image||(Array.isArray(message.images)&&message.images.some(Boolean));
     return hasPhoto&&!message.photoCaption&&/^\s*(?:\[图片\]|［图片］)(?:\s|$)/.test(message.text||'');
 }
+function splitVirtualPhotos(text,extra={}) {
+    if(extra.attachment||extra.virtualPhoto||extra.audio)return [{text,...extra}];
+    const parts=[];
+    let offset=0;
+    for(const match of text.matchAll(/［([^［］\r\n]+)］/g)){
+        const description=match[1].trim();
+        if(!description)continue;
+        const before=text.slice(offset,match.index).trim();
+        if(before)parts.push({text:before});
+        parts.push({text:description,virtualPhoto:true});
+        offset=match.index+match[0].length;
+    }
+    const after=text.slice(offset).trim();
+    if(after)parts.push({text:after});
+    // Keep explicit attachments on the first text bubble or in their own bubble.
+    const firstText=parts.find(part=>!part.virtualPhoto);
+    if(firstText)Object.assign(firstText,extra);
+    else if(Object.keys(extra).some(key=>key!=='voice'&&extra[key]!==undefined))parts.push({text:'[图片]',...extra});
+    return parts;
+}
+
+const CHAT_FILE_LIMIT=1024*1024;
+const CHAT_AUDIO_LIMIT=2*CHAT_FILE_LIMIT;
+function normalizedChatAttachment(value) {
+    if(!value||typeof value.name!=='string')return null;
+    const name=value.name.trim().replace(/[\/\\\p{Cc}]/gu,'_').slice(0,160);
+    if(!name||name==='.'||name==='..')return null;
+    const description=String(value.description||'').trim().slice(0,1000);
+    if(!value.data)return {name,description};
+    const bytes=Number(value.size);
+    if(typeof value.data!=='string'||value.data.length>Math.ceil(CHAT_FILE_LIMIT/3)*4||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(value.data)||value.data.length%4||
+        !Number.isSafeInteger(bytes)||bytes<=0||bytes>CHAT_FILE_LIMIT||
+        bytes!==value.data.length/4*3-(value.data.endsWith('==')?2:value.data.endsWith('=')?1:0))return null;
+    return {name,description,size:bytes,data:value.data};
+}
+
+function readChatFileData(file) {
+    return new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onerror=()=>reject(Error('无法读取文件'));
+        reader.onload=()=>resolve(String(reader.result));
+        reader.readAsDataURL(file);
+    });
+}
+
+async function encodeChatFile(file) {
+    if(!file?.size||file.size>CHAT_FILE_LIMIT)throw Error('请选择 1 MB 以内的非空文件');
+    const data=(await readChatFileData(file)).split(',')[1];
+    const attachment=normalizedChatAttachment({name:file.name,size:file.size,data});
+    if(!attachment)throw Error('文件格式无效');
+    return attachment;
+}
+
+function renderChatMedia(message) {
+    if(message.virtualPhoto){
+        const note=document.createElement('div');note.className='lp-chat-media lp-virtual-photo';
+        const title=document.createElement('strong');title.textContent='▧ 照片';
+        const description=document.createElement('span');description.textContent=message.text;
+        note.append(title,description);return note;
+    }
+    const file=normalizedChatAttachment(message.attachment);
+    if(!file)return null;
+    const note=document.createElement('div');note.className='lp-chat-media lp-file-message';
+    const title=document.createElement('strong');title.textContent=file.name;
+    const size=document.createElement('small');
+    size.textContent=file.data?'文件 · '+(file.size>=1024?(file.size/1024).toFixed(1)+' KB':file.size+' B'):'虚拟文件';
+    note.append(title,size);
+    if(file.description){const description=document.createElement('span');description.textContent=file.description;note.append(description);}
+    if(file.data){
+        const download=document.createElement('a');
+        download.href='data:application/octet-stream;base64,'+file.data;
+        download.download=file.name;download.textContent='下载';note.append(download);
+    }
+    return note;
+}
+
 function messageQuoteText(message,hidePhotoDescription=false) {
     if(message.recalledAt)return '原消息已撤回';
     if(message.callState)return '[语音通话]';
-    if(message.voice)return '[语音] '+message.text;
+    if(message.virtualPhoto)return '[照片] '+message.text;
+    if(message.attachment)return '[文件] '+message.attachment.name+
+        (message.attachment.description?' · '+message.attachment.description:'');
+    if(message.voice){
+        const text=message.transcript||message.text;
+        return text&&text!=='[语音]'?'[语音] '+text:'[语音]';
+    }
     if(hidePhotoDescription&&isAutomaticPhotoText(message))return '[图片]';
     return String(message.text||(message.sticker||message.stickerImages?.length?'[表情包]':'[图片]'));
 }
@@ -3699,15 +3943,202 @@ function phoneCallLabel(message) {
     const seconds=Math.floor(elapsed/1000);
     return label+' · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 }
-function renderVoiceMessage(text) {
+const voiceProviders=new Map();
+const voiceRequests=new Map();
+let voiceCompose=false;
+
+export function registerGujiVoiceProvider(id,adapter) {
+    if(!/^[a-z0-9][a-z0-9_-]{0,47}$/i.test(id)||!adapter||
+        !['synthesize','transcribe'].some(name=>typeof adapter[name]==='function'))
+        throw Error('需要有效的语音服务商标识及合成或转写方法');
+    if(voiceProviders.has(id))throw Error('语音服务商标识已注册');
+    voiceProviders.set(id,adapter);
+    return ()=>{
+        if(voiceProviders.get(id)!==adapter)return;
+        voiceProviders.delete(id);resetVoiceRequests();
+    };
+}
+
+function resetVoiceRequests() {
+    for(const request of voiceRequests.values())request.controller.abort();
+    voiceRequests.clear();
+}
+
+function validVoiceAudio(value) {
+    return typeof value==='string'&&value.length<=Math.ceil(CHAT_AUDIO_LIMIT/3)*4+100&&
+        /^data:audio\/(?:mpeg|mp3|wav|wave|x-wav|ogg|webm|mp4|x-m4a|aac|flac);base64,[A-Za-z0-9+/]+={0,2}$/i.test(value);
+}
+
+export function createGujiAudioMessage({audio,transcript='',duration}={}) {
+    if(!validVoiceAudio(audio))throw Error('需要支持的 audio/* base64 数据，大小上限为 2 MB');
+    const text=String(transcript).trim().slice(0,5000);
+    const voiceDuration=Math.round(Number(duration));
+    return {text:text||'[语音]',voice:true,audio,
+        ...(text?{transcript:text}:{}),...(voiceDuration>0&&voiceDuration<=86400?{voiceDuration}:{})};
+}
+
+async function encodeVoiceFile(file) {
+    if(!file?.size||file.size>CHAT_AUDIO_LIMIT)throw Error('请选择 2 MB 以内的音频');
+    const audio=await readChatFileData(file);
+    if(!validVoiceAudio(audio))throw Error('音频格式不受支持，请选择 MP3、WAV、OGG、M4A 或 WebM');
+    const duration=await new Promise(resolve=>{
+        const player=document.createElement('audio');
+        const finish=seconds=>{
+            clearTimeout(timeout);player.onloadedmetadata=null;player.onerror=null;player.removeAttribute('src');
+            resolve(seconds);
+        };
+        const timeout=setTimeout(()=>finish(0),2000);
+        player.onloadedmetadata=()=>finish(player.duration);
+        player.onerror=()=>finish(0);
+        player.preload='metadata';player.src=audio;
+    });
+    return createGujiAudioMessage({audio,duration});
+}
+
+function readVoiceSettings(ctx=context()) {
+    const settings=phoneSettings(ctx);
+    return {technical:settings.phoneVoiceServices||{},preferences:settings.phoneVoicePreferences||{}};
+}
+
+function voiceService(operation,ctx=context()) {
+    const config=readVoiceSettings(ctx).technical[operation]||{};
+    const adapter=voiceProviders.get(config.provider);
+    return {config,adapter:typeof adapter?.[operation]==='function'?adapter:null};
+}
+
+function requestVoice(message,actor,operation,ctx=context()) {
+    const {config,adapter}=voiceService(operation,ctx);
+    if(!adapter)return Promise.reject(Error('尚未配置可用的语音服务'));
+    const bindings=readPhoneAccounts(ctx).people?.[phoneContactAccountKey(ctx,actor)]?.voiceBindings;
+    const voice=actor!=='user'&&typeof bindings?.[config.provider]==='string'?bindings[config.provider]:'';
+    const key=JSON.stringify([phoneAccountScope(ctx),ctx?.chatId,message.id,actor,operation,config,voice,message.text,message.transcript]);
+    if(voiceRequests.has(key))return voiceRequests.get(key).result;
+    if(voiceRequests.size>=32){
+        const oldest=voiceRequests.keys().next().value;
+        voiceRequests.get(oldest).controller.abort();
+        voiceRequests.delete(oldest);
+    }
+    const controller=new AbortController();
+    const {model='',endpoint=''}=config;
+    const input=operation==='synthesize'?{text:message.transcript||message.text,voice}:{audio:message.audio};
+    const result=Promise.resolve().then(()=>adapter[operation]({...input,model,endpoint,signal:controller.signal}))
+        .then(value=>{
+            if(controller.signal.aborted)throw Error('语音请求已取消');
+            if(operation==='synthesize'){
+                if(!validVoiceAudio(value?.audio))throw Error('服务商返回了不支持的音频');
+                return value.audio;
+            }
+            if(typeof value?.text!=='string'||!value.text.trim())throw Error('服务商未返回转写文字');
+            return value.text.trim().slice(0,5000);
+        });
+    voiceRequests.set(key,{controller,result});
+    void result.catch(()=>{if(voiceRequests.get(key)?.result===result)voiceRequests.delete(key);});
+    return result;
+}
+
+async function saveVoiceTranscript(ctx,original,groupId,contactId,text) {
+    const current=context();
+    if(current?.chatMetadata!==ctx?.chatMetadata||!current?.chatMetadata)return;
+    const data=structuredClone(groupId?readRootData(current):readData(current,contactId));
+    const messages=groupId?data.groupChats?.find(group=>group.id===groupId)?.messages:data.messages;
+    const message=messages?.find(item=>item.id===original.id&&!item.recalledAt&&item.audio===original.audio);
+    if(!message||message.transcript)return;
+    message.transcript=text;
+    await writeData(current,data);
+}
+
+function renderVoiceMessage(value,actor=activeContactId,{groupId='',auto=false}={}) {
+    const message=typeof value==='string'?{text:value}:value;
+    const text=String(message.transcript||message.text||'');
+    const hasAudio=validVoiceAudio(message.audio),hasTranscript=Boolean(message.transcript||text&&text!=='[语音]');
     const details=document.createElement('details');details.className='lp-voice-message';
     const tab=document.createElement('summary');
-    const duration=Math.max(1,Math.min(60,Math.ceil(Array.from(text.replace(/\s/g,'')).length/5)));
+    const storedDuration=Number(message.voiceDuration);
+    const duration=(Number.isFinite(storedDuration)&&storedDuration>0?Math.round(storedDuration):0)||Math.max(1,Math.min(60,Math.ceil(Array.from(text.replace(/\s/g,'')).length/5)));
     tab.textContent='语音消息 '+duration+'″';
-    const line=document.createElement('div');line.className='lp-voice-transcript';line.textContent=text;
+    const line=document.createElement('div');line.className='lp-voice-transcript';
+    line.textContent=hasTranscript?text:'暂无文字转写';
     details.append(tab,line);
+    const player=document.createElement('audio');player.controls=true;player.preload='none';player.hidden=!hasAudio;
+    if(hasAudio){player.src=message.audio;details.append(player);}
+    const ctx=context(),scope=phoneAccountScope(ctx),contactId=activeContactId,metadata=ctx?.chatMetadata;
+    const {preferences}=readVoiceSettings(ctx);
+    const action=(operation,label,automatic,apply)=>{
+        if(!voiceService(operation).adapter)return;
+        const button=document.createElement('button');button.type='button';button.textContent=label;
+        const load=async()=>{
+            button.disabled=true;
+            try {
+                const result=await requestVoice(message,actor,operation,ctx);
+                if(context()?.chatMetadata!==metadata||phoneAccountScope(context())!==scope)return;
+                if(operation==='transcribe'&&message.id)await saveVoiceTranscript(ctx,message,groupId,contactId,result);
+                apply(result);button.hidden=true;
+            }catch {if(button.isConnected)button.textContent=label+' · 重试';}
+            finally {button.disabled=false;}
+        };
+        button.addEventListener('click',()=>void load());details.append(button);
+        if(auto&&automatic&&message.id&&typeof queueMicrotask==='function')queueMicrotask(()=>{if(details.isConnected&&!details.closest?.('[hidden]'))void load();});
+    };
+    if(hasAudio&&!hasTranscript)action('transcribe','转为文字',preferences.autoTranscribe,text=>{line.textContent=text;});
+    if(!hasAudio&&hasTranscript&&voiceService('synthesize').adapter){
+        details.append(player);
+        action('synthesize','合成语音',preferences.autoSynthesize,audio=>{player.src=audio;player.hidden=false;});
+    }
     return details;
 }
+
+function updateVoiceSettingsUI() {
+    if(!nodes?.voiceProviders)return;
+    const {technical,preferences}=readVoiceSettings();
+    for(const operation of ['synthesize','transcribe']){
+        const field=nodes.voiceProviders.querySelector('[data-voice-provider="'+operation+'"]');
+        const selected=technical[operation]?.provider||'';
+        const options=[['','关闭'],...Array.from(voiceProviders).filter(([,adapter])=>typeof adapter[operation]==='function')
+            .map(([id,adapter])=>[id,String(adapter.label||id)])];
+        if(selected&&!options.some(([id])=>id===selected))options.push([selected,selected+'（未注册）']);
+        field.replaceChildren(...options.map(([id,name])=>{
+            const option=document.createElement('option');option.value=id;option.textContent=name;return option;
+        }));
+        field.value=selected;
+        for(const kind of ['model','endpoint'])
+            nodes.voiceProviders.querySelector('[data-voice-'+kind+'="'+operation+'"]').value=technical[operation]?.[kind]||'';
+    }
+    nodes.voiceAutoTranscribe.checked=preferences.autoTranscribe===true;
+    nodes.voiceAutoSynthesize.checked=preferences.autoSynthesize===true;
+}
+
+function saveVoiceSettings(technical=false) {
+    const ctx=context();
+    try {
+        if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')throw Error('酒馆设置不可写入');
+        const name=technical?'phoneVoiceServices':'phoneVoicePreferences';
+        const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
+        const previous=settings[name];
+        const value=technical?Object.fromEntries(['synthesize','transcribe'].map(operation=>{
+            const read=kind=>nodes.voiceProviders.querySelector('[data-voice-'+kind+'="'+operation+'"]').value.trim().slice(0,500);
+            return [operation,{provider:read('provider'),model:read('model'),endpoint:read('endpoint')}];
+        })):{autoTranscribe:nodes.voiceAutoTranscribe.checked,autoSynthesize:nodes.voiceAutoSynthesize.checked};
+        settings[name]=value;
+        try {ctx.saveSettingsDebounced();}
+        catch(error){if(previous===undefined)delete settings[name];else settings[name]=previous;throw error;}
+        if(technical)resetVoiceRequests();
+        notifyInteraction('语音设置已保存','success');
+    }catch(error){notifyInteraction(error.message,'error');}
+}
+
+function editContactVoice() {
+    const ctx=context(),id=activeContactId;
+    const bindings=readPhoneAccounts(ctx).people?.[phoneContactAccountKey(ctx,id)]?.voiceBindings;
+    const {config}=voiceService('synthesize',ctx);
+    if(!config.provider)return notifyInteraction('请先在咕机语音服务中选择合成服务商','error');
+    const voice=window.prompt('输入 '+config.provider+' 的音色标识，留空使用默认音色',bindings?.[config.provider]||'');
+    if(voice===null)return;
+    try {
+        editPhoneAccount(ctx,id,{voiceBindings:{...bindings,[config.provider]:voice.trim().slice(0,150)}});
+        resetVoiceRequests();render();notifyInteraction('联系人音色已保存','success');
+    }catch(error){notifyInteraction(error.message,'error');}
+}
+
 function renderPhoneCall(message) {
     const card=document.createElement('div');card.className='lp-call-card';
     const label=document.createElement('strong');label.textContent='☎ '+phoneCallLabel(message);card.append(label);
@@ -3734,7 +4165,7 @@ function buildPrompt(data,ctx=null,char=null,{includeIds=false,limit=CONTEXT_MES
                 :payment?'['+walletTransferLabel(payment)+' ¥'+walletMoney(payment.amountCents)+
                     ' · '+walletStatusLabel(payment.status)+(payment.note?' · '+payment.note:'')+']'
                 :message.sharePost?'[群星分享 · '+message.sharePost.author+'] '+message.sharePost.text
-                :(message.callSpeech?'[通话中说] ':message.voice?'[语音] ':'')+message.text+
+                :(message.callSpeech?'[通话中说] ':'')+messageQuoteText(message)+
                     (message.stickerImages?.length&&!message.sticker?' [表情包：'+(message.stickerName||'表情包')+']':'');
             const prefix=includeIds&&message.id&&!message.recalledAt?'[消息ID：'+message.id+']\n':'';
             const quote=message.recalledAt?'':phoneQuotePreview(message,byId);
@@ -3883,15 +4314,17 @@ function formatQunxingScan(ctx,result){
 async function loadWeiboController(){
  if(weiboController)return weiboController;
  if(weiboLoadPromise)return weiboLoadPromise;
- weiboLoadPromise=import('./weibo.js?v=0.36.6&persona=1').then(module=>{
+ weiboLoadPromise=import('./weibo.js?v=0.39.0').then(module=>{
   weiboController=module.createWeiboModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,
    phoneGenerate:(ctx,options,data)=>phoneGenerate(ctx,{...options,task:options?.task||'weibo'},data),
    selectedCharacter,currentPersona,stripModelReasoning,publishPhoneAppEvent,
    recordActivity,recordError,notifyInteraction,updateHomeHotSearch,
    readSharedAccounts:()=>sharedQunxingAccounts(context()),
-   saveSharedAccounts:(accounts,originalCtx)=>saveSharedQunxingAccounts(accounts,originalCtx||context()),
-   ensureSharedAccounts:()=>ensureSharedQunxingAccounts(context()),
+   ensureSharedAccounts:()=>readPhoneAccounts(context()),
+   accountScope:phoneAccountScope,
+   readSharedProfile:()=>readPhoneAccounts(context()).profile,
+   commitSharedProfiles:commitSharedQunxingProfiles,
    storyContext:weiboStoryContext,scanAccounts:scanQunxingAccounts,cachedScanAccounts:cachedQunxingAccounts,
    clearScanCatalog:()=>clearSharedNpcScan(context()),
     accountSubjects:()=>{
@@ -3901,6 +4334,8 @@ async function loadWeiboController(){
      for(const person of readRootData(ctx).contacts||[]){
       if(person?.id?.startsWith('npc:')&&person?.name)people.push({id:person.id,name:person.name});
      }
+     for(const [id,person] of Object.entries(readPhoneAccounts(ctx).people||{}))
+      if(id.startsWith('npc:')&&person.name)people.push({id,name:person.name});
      for(const person of visibleSharedNpcScan(ctx))if(person?.name)people.push({id:'scanned:'+person.name,name:person.name});
      return people;
     },
@@ -3915,7 +4350,7 @@ async function loadWeiboController(){
       ].join('\n').slice(0,3800);
      }
      if(subject?.type==='npc'){
-      const npc=readRootData(ctx).contacts.find(p=>p.name===subject.name);
+      const npc=readRootData(ctx).contacts.find(p=>p.name===subject.name)||readPhoneAccounts(ctx).people?.[npcAccountKey(subject)];
       return [
        '人物资料：'+String(npc?.description||'').slice(0,1250),
        '性格：'+String(npc?.personality||'').slice(0,850),
@@ -3945,7 +4380,7 @@ async function loadWeiboController(){
 async function loadShoppingController(){
  if(shoppingController)return shoppingController;
  if(shoppingLoadPromise)return shoppingLoadPromise;
- shoppingLoadPromise=import('./shopping.js?v=0.36.4').then(module=>{
+ shoppingLoadPromise=import('./shopping.js?v=0.39.0').then(module=>{
   shoppingController=module.createShoppingModule({context,getNodes:()=>nodes});
   return shoppingController;
  }).catch(error=>{
@@ -3959,7 +4394,7 @@ async function loadShoppingController(){
 async function loadTakeoutController(){
  if(takeoutController)return takeoutController;
  if(takeoutLoadPromise)return takeoutLoadPromise;
- takeoutLoadPromise=import('./takeout.js?v=0.36.4').then(module=>{
+ takeoutLoadPromise=import('./takeout.js?v=0.39.0').then(module=>{
   takeoutController=module.createTakeoutModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,currentPersona,
    walletChargeOrder,walletRefundOrder,walletMoney,
@@ -3979,7 +4414,7 @@ async function loadTakeoutController(){
 async function loadPhoneMemoryController(){
  if(memoryController)return memoryController;
  if(memoryLoadPromise)return memoryLoadPromise;
- memoryLoadPromise=import('./memory.js?v=0.38.2').then(module=>{
+ memoryLoadPromise=import('./memory.js?v=0.39.0').then(module=>{
   memoryController=module.createPhoneMemoryModule({
    context,getNodes:()=>nodes,readRootData,recordError,recordActivity,
    writeData:(ctx,data)=>writeData(ctx,data,{savePhoneMemory:true}),
@@ -3990,7 +4425,7 @@ async function loadPhoneMemoryController(){
    lifecycle:()=>lifecycleToken,
    hasChat:()=>Boolean(selectedCharacter(context())),canSummarize:()=>!busy,
    primaryName:()=>getCharacterName(selectedCharacter(context())),
-   personaName
+   personaName,messageQuoteText
   });
   return memoryController;
  }).catch(error=>{
@@ -3999,7 +4434,7 @@ async function loadPhoneMemoryController(){
  return memoryLoadPromise;
 }
 const SETTINGS_SECTIONS={system:'系统设置',api:'API 连接',presets:'预设与世界书',
- chat:'聊天方式',tutorial:'使用教程'};
+ chat:'聊天方式',voice:'语音服务',tutorial:'使用教程'};
 function showSettingsCategory(category=''){
  settingsCategory=Object.prototype.hasOwnProperty.call(SETTINGS_SECTIONS,category)?category:'';
  const menu=nodes?.settingsMenu;
@@ -4012,6 +4447,7 @@ function showSettingsCategory(category=''){
  if(activeScreen==='settings')nodes.title.textContent=SETTINGS_SECTIONS[settingsCategory]||'设置';
  if(container)container.scrollTop=0;
  if(settingsCategory==='api')loadPhoneApiUI();
+ if(settingsCategory==='voice')updateVoiceSettingsUI();
 }
 function goSettingsBack(){
  if(activeScreen!=='settings'||!settingsCategory)return false;
@@ -4311,7 +4747,7 @@ function setScreen(screen, options={}) {
     }
     nodes.back.hidden = screen === 'home'||screen==='lock';
     if(nodes.close)nodes.close.hidden=true;
-    const titles = {album:'相册',groups:'群聊',sharePicker:'分享动态',shareViewer:'动态详情',lock:'锁屏',home:'咕叽咕机',weibo:'群星',wallet:'吱付宝',shopping:'购物',takeout:'外卖',chat:'',chatList:'咕叽聊',contacts:'咕叽聊',discover:'咕叽聊',me:'咕叽聊',meProfile:'我的资料',meSettings:'咕叽聊设置',roleFriends:'角色好友列表',momentHistory:'历史朋友圈',momentCompose:'发布朋友圈',chatRecords:'管理聊天记录',contactManage:'管理联系人资料',requests:'新的朋友',profile:'联系人资料',profileRole:'角色设定',addNpc:'添加联系人',discoverNpc:'发现故事人物',chatOptions:'聊天设置',settings:'设置',diagnostics:'运行日志',calendar:'日历',theme:'主题',memory:'往昔',presetPicker:'选择预设条目',worldPicker:'选择世界书条目' };
+    const titles = {album:'相册',groups:'群聊',chatLibrary:'收藏',sharePicker:'分享动态',shareViewer:'动态详情',lock:'锁屏',home:'咕机',weibo:'群星',wallet:'吱付宝',shopping:'购物',takeout:'外卖',chat:'',chatList:'咕叽聊',contacts:'咕叽聊',discover:'咕叽聊',me:'咕叽聊',meProfile:'我的资料',meSettings:'咕叽聊设置',roleFriends:'角色好友列表',momentHistory:'历史朋友圈',momentCompose:'发布朋友圈',chatRecords:'管理聊天记录',contactManage:'管理联系人资料',requests:'新的朋友',profile:'联系人资料',profileRole:'角色设定',addNpc:'添加联系人',discoverNpc:'发现故事人物',chatOptions:'聊天设置',settings:'设置',diagnostics:'运行日志',calendar:'日历',theme:'主题',memory:'往昔',presetPicker:'选择预设条目',worldPicker:'选择世界书条目' };
     nodes.title.textContent = screen === 'chat' ? contactDisplayName(context()) : titles[screen];
     nodes.chatMenu.hidden = screen !== 'chat';
     if(nodes.albumOptions)nodes.albumOptions.hidden=screen!=='album';
@@ -4334,7 +4770,7 @@ function setScreen(screen, options={}) {
         });
     }
     if (screen === 'chatList' && previous !== 'chatList') renderChatLists(context(),selectedCharacter(context()),readData(context()));
-    if (screen === 'chat' && previous !== 'chat') renderMessages(readData(context()));
+    if (screen === 'chat' && previous !== 'chat'){renderMessages(readData(context()));updateBusy();}
     if (screen === 'album'){
         try{migrateLegacyStickers(context());}
         catch(error){notifyInteraction('旧版表情包迁移失败：'+String(error.message||error),'error');}
@@ -4345,6 +4781,7 @@ function setScreen(screen, options={}) {
       if(previous!=='groups'&&!options.preserveGroup)m.open({origin:'directory'});
       else m.render();
     });
+    if (screen === 'chatLibrary')renderChatLibrary();
     if (screen === 'sharePicker')renderQunxingSharePicker();
     if (screen === 'shareViewer')renderSharedPostViewer();
     if (screen === 'wallet')renderWallet(context());
@@ -4362,7 +4799,7 @@ function setScreen(screen, options={}) {
     }
     if (screen === 'me') { renderPersona(context()); }
     if (screen === 'meProfile')renderPersona(context());
-    if (screen === 'meSettings')loadAutonomyUI(context());
+    if (screen === 'meSettings'){loadAutonomyUI(context());updateVoiceSettingsUI();}
     if (screen === 'momentHistory')renderMomentHistory();
     if (screen === 'contactManage')renderContactLinks();
     if (screen === 'roleFriends'){
@@ -4402,20 +4839,26 @@ function updateBusy() {
     const ready = Boolean(selectedCharacter(ctx));
     const data = ready ? readData(ctx) : null;
     const isFriend = data && friendshipState(data) === 'friends';
-    nodes.send.disabled = busy || !isFriend;
     nodes.input.disabled = busy || !isFriend;
     nodes.time.disabled = busy || !ready;
     if(nodes.addPrimaryFriend)nodes.addPrimaryFriend.disabled=busy||!ready;
     if(nodes.timeJumpApply)nodes.timeJumpApply.disabled=busy||!ready;
     if(nodes.timeJumpPanel)nodes.timeJumpPanel.querySelectorAll('button[data-jump-unit]').forEach(button=>{button.disabled=busy||!ready;});
-    nodes.send.textContent = '发送';
+    if(nodes.voiceToggle)nodes.voiceToggle.disabled=busy||!isFriend;
+    const hasDraft=Boolean(nodes.input.value?.trim());
+    const canGenerate=Boolean(isFriend&&canGenerateChatReply(data));
+    nodes.send.disabled=busy||!isFriend||(!hasDraft&&!canGenerate);
+    nodes.send.textContent=busy&&busyKind==='reply'?'生成中…':hasDraft?'发送':'生成';
+    nodes.send.title=hasDraft?'发送消息，不调用模型':'生成角色回复';
+    nodes.send.setAttribute?.('aria-label',nodes.send.title);
+    if(nodes.voiceToggle){
+        nodes.voiceToggle.textContent=voiceCompose?'文字':'语音';
+        nodes.voiceToggle.setAttribute('aria-pressed',String(voiceCompose));
+        nodes.input.placeholder=voiceCompose?'输入要说的话':'发送消息';
+    }
     nodes.diagnosticState.textContent = busy
         ? `${busyKind === 'friend' ? '好友申请处理中' : busyKind === 'send' ? '正在保存玩家消息' : busyKind === 'time' ? '正在保存剧情时间' : '正在请求模型回复'} · ${Math.floor((Date.now() - busyStartedAt) / 1000)} 秒`
         : statusText || '空闲：当前没有正在运行的请求。';
-    const canGenerate = Boolean(isFriend && !busy && canGenerateChatReply(data));
-    nodes.generate.disabled = !canGenerate;
-    nodes.generate.textContent = '生成';
-    nodes.generate.title = canGenerate ? '生成回复：将连续发送的玩家消息一起交给模型（1 次 API 请求）' : '先发送玩家消息，再生成角色回复';
 }
 
 function startBusy(kind) {
@@ -4846,10 +5289,13 @@ function renderLegacyPhoneSticker(message,catalog) {
 }
 function parseStickerReply(reply,data,catalog,photos=[]) {
     const source=reply.replace(/(\[\[(?:reply:[^\]\r\n]+|voice)\]\])[ \t]*\r?\n(?!\s*\[PHONE_NEXT\])/gi,'$1 ');
+    const photosInText=[];
+    const masked=source.replace(/［[^［］\r\n]+］/g,photo=>{photosInText.push(photo);return '\uE000'+(photosInText.length-1)+'\uE001';});
     const parts=data?.config?.messageStyle==='unrestricted'
-        ?source.split(/\s*\[PHONE_NEXT\]\s*/).map(part=>part.trim()).filter(Boolean).slice(0,5)
-        :splitPhoneReply(source,data);
-    return parts.flatMap(part=>{
+        ?masked.split(/\s*\[PHONE_NEXT\]\s*/).map(part=>part.trim()).filter(Boolean).slice(0,5)
+        :splitPhoneReply(masked,data);
+    return parts.flatMap(chunk=>{
+        const part=chunk.replace(/\uE000(\d+)\uE001/g,(token,id)=>photosInText[id]??token);
         const action=/^\[\[(?:recall:([^\]\r\n]+)|(call|accept-call|decline-call|cancel-call|end-call))\]\]$/i.exec(part);
         if(action)return [{text:'',...(action[1]?{recallId:action[1].trim()}:{callAction:action[2].toLowerCase()})}];
         let replyTo='',voice=false;
@@ -4860,19 +5306,26 @@ function parseStickerReply(reply,data,catalog,photos=[]) {
             }
             return '';
         });
-        const images=[];let description='';
-        const message=parseMessageStickers(body.replace(/\[\[photo:([^\]\r\n]+)\]\]/g,(token,id)=>{
-            const photo=photos.find(item=>item.id===id.trim());
-            if(photo&&images.length<9){images.push(photo.image);description||=photo.description||photo.title||'';}
-            return '';
-        }),catalog);
-        if(!message.text&&!images.length)return [];
-        if(images.length&&message.sticker){
-            message.stickerImages=message.stickerImages||[message.image];
-            delete message.image;delete message.sticker;message.text='';
-        }
-        return [{...message,text:message.text||('[图片] '+description).trim(),...(images.length?{images}:{}),
-            ...(replyTo?{replyTo}:{}),...(voice&&message.text&&!message.sticker?{voice:true}:{})}];
+        const takeQuote=()=>{
+            const quote=replyTo?{replyTo}:{};
+            replyTo='';return quote;
+        };
+        return splitVirtualPhotos(body).flatMap(part=>{
+            if(part.virtualPhoto)return [{...part,...takeQuote()}];
+            const images=[];let description='';
+            const message=parseMessageStickers(part.text.replace(/\[\[photo:([^\]\r\n]+)\]\]/g,(token,id)=>{
+                const photo=photos.find(item=>item.id===id.trim());
+                if(photo&&images.length<9){images.push(photo.image);description||=photo.description||photo.title||'';}
+                return '';
+            }),catalog);
+            if(!message.text&&!images.length)return [];
+            if(images.length&&message.sticker){
+                message.stickerImages=message.stickerImages||[message.image];
+                delete message.image;delete message.sticker;message.text='';
+            }
+            return [{...message,text:message.text||('[图片] '+description).trim(),...(images.length?{images}:{}),
+                ...takeQuote(),...(voice&&message.text&&!message.sticker?{voice:true}:{})}];
+        });
     });
 }
 function phoneMessageActionPrompt(data) {
@@ -4883,7 +5336,7 @@ function phoneMessageActionPrompt(data) {
         :call?'你正在呼叫用户，可单独输出 [[cancel-call]] 取消。'
         :'适合打电话时可单独输出 [[call]] 发起来电。';
     return '【聊天动作】引用实际消息时用 [[reply:消息ID]] 放在回复开头，只有需要时才引用。'+
-        '语音以 [[voice]] 开头，后接说话原文，可以与引用搭配。撤回自己发出的消息用 [[recall:消息ID]] 单独发送。'+
+        '虚拟照片写成 ［照片描述］，每一对全角括号形成独立照片。语音以 [[voice]] 开头，后接说话原文，可以与引用搭配。撤回自己发出的消息用 [[recall:消息ID]] 单独发送。'+
         instructions+' 连续消息或动作之间用 [PHONE_NEXT] 分开。';
 }
 function phoneReplyTargets(data,limit=CONTEXT_MESSAGE_LIMIT) {
@@ -4910,7 +5363,7 @@ function applyCharacterChatMessages(data,parts,ctx,char,targets) {
     return {sent,changed};
 }
 function visiblePhoneMessageText(message) {
-    if(!message||message.sticker||isAutomaticPhotoText(message))return '';
+    if(!message||message.sticker||message.virtualPhoto||message.attachment||isAutomaticPhotoText(message))return '';
     return message.text||'';
 }
 function renderStickerLibrary() {
@@ -5259,20 +5712,17 @@ async function detectPhoneRelationship(){
  finally{nodes.relationDetect.disabled=false;}
 }
 function phoneUserDisplayName(ctx=context()){
- const persona=currentPersona(ctx),key=String(ctx?.powerUserSettings?.persona||persona.name);
- return String(ctx?.extensionSettings?.[SETTINGS_KEY]?.phoneUserNames?.[key]||'').trim()||persona.name;
+    return readPhoneAccounts(ctx).people?.user?.name||personaName(ctx);
 }
 function editPhoneUserName(){
- const ctx=context(),persona=currentPersona(ctx),key=String(ctx?.powerUserSettings?.persona||persona.name);
- const next=window.prompt(resolvePhonePlaceholders('修改咕叽聊显示名称（留空恢复为 {{user}}）',ctx),phoneUserDisplayName(ctx));
- if(next===null)return;
- try{
-  if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')throw Error('酒馆设置不可写入');
-  const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
-  settings.phoneUserNames={...(settings.phoneUserNames||{}),[key]:next.trim().slice(0,30)};
-  ctx.saveSettingsDebounced();renderPersona(ctx);renderMomentCover(ctx);
-  notifyInteraction('咕叽聊名字已保存','success');
- }catch(error){notifyInteraction('修改名字失败：'+String(error.message||error),'error');}
+    const ctx=context();
+    const next=window.prompt(resolvePhonePlaceholders('修改咕叽聊显示名称（留空恢复为 {{user}}）',ctx),phoneUserDisplayName(ctx));
+    if(next===null)return;
+    try{
+        editPhoneAccount(ctx,'user',{name:next.trim().slice(0,30)});
+        renderPersona(ctx);renderMomentCover(ctx);
+        notifyInteraction('咕叽聊名字已保存','success');
+    }catch(error){notifyInteraction('修改名字失败：'+String(error.message||error),'error');}
 }
 function personaNames(ctx) {
     const persona = currentPersona(ctx);
@@ -5282,24 +5732,11 @@ function personaNames(ctx) {
     }
     return names;
 }
-/* Stable per-character-card signatures; do not overwrite actual character cards. */
-function phoneBioKey(id,ctx=context()){
- if(id==='user')return 'user';
- const p=galleryPeople(ctx).find(x=>x.id===id);
- return 'person:'+(p?.name||String(id));
-}
 function phoneBio(id,ctx=context()){
- const card=qunxingAccountCardKey(ctx);
- const profiles=ctx?.extensionSettings?.[SETTINGS_KEY]?.phoneBios?.[card]||{};
- return String(profiles[phoneBioKey(id,ctx)]||'').slice(0,150);
+    return readPhoneAccounts(ctx).people?.[phoneContactAccountKey(ctx,id)]?.bio||'';
 }
 function savePhoneBio(id,text,ctx=context()){
- if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')throw Error('酒馆扩展设置无法保存个性签名');
- const card=qunxingAccountCardKey(ctx);if(!card)throw Error('请先选择角色卡');
- const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
- const bios=settings.phoneBios||={};
- bios[card]={...(bios[card]||{}),[phoneBioKey(id,ctx)]:String(text||'').trim().slice(0,150)};
- ctx.saveSettingsDebounced();
+    editPhoneAccount(ctx,id,{bio:String(text||'').trim().slice(0,150)});
 }
 function editPhoneBio(id){
  const current=phoneBio(id),message=id==='user'?'编辑自己的个性签名':'编辑角色个性签名';
@@ -5362,7 +5799,7 @@ function loadAutonomyUI(ctx=context()) {
     nodes.momentInteractions.checked=cfg.momentInteractions;
     if(nodes.messageBannerToggle)nodes.messageBannerToggle.checked=messageBannersEnabled(ctx);
     if(nodes.messageBannerStatus)nodes.messageBannerStatus.textContent=messageBannersEnabled(ctx)
-      ?'已开启：酒馆正文页和咕叽咕机内均可显示顶部新消息横幅。'
+      ?'已开启：酒馆正文页和咕机内均可显示顶部新消息横幅。'
       :'已关闭新消息横幅提醒。';
     const next=readRootData(ctx).socialSchedule||{};
     const due=key=>cfg[key].mode==='off'?'未启用':Number(next[key]?.nextDue)>0?new Date(next[key].nextDue).toLocaleString():'未设定';
@@ -6352,21 +6789,19 @@ async function encodeAvatarPhoto(file) {
 async function uploadMyAvatar(file) {
     if(!file){finishFilePicker();return;}
     if(busy){finishFilePicker();nodes.myAvatarStatus.textContent='正在处理其他操作，请稍后再试';return;}
-    const ctx=context(),meta=ctx.chatMetadata,characterId=ctx.characterId;
+    const ctx=context(),session=captureSession(ctx);
     nodes.myAvatarStatus.textContent='正在处理头像…';
     try{
         const image=await encodeAvatarPhoto(file);
         finishFilePicker();
-        if(ctx.chatMetadata!==meta||ctx.characterId!==characterId)throw new Error('聊天存档已切换，请重新上传头像');
-        const data=structuredClone(readRootData(ctx));
-        data.avatars={...(data.avatars||{}),user:image};
-        await writeData(ctx,{...data,__contactId:PRIMARY_CONTACT_ID});
-        nodes.myAvatarStatus.textContent='头像已保存到当前故事存档';
+        if(!sameSession(session))return;
+        editPhoneAccount(ctx,'user',{avatar:image});
+        nodes.myAvatarStatus.textContent='头像已保存到当前角色与人设';
         recordActivity('头像上传','已保存用户自定义头像','success');
         renderPersona(ctx);
     }catch(error){
         finishFilePicker();
-        nodes.myAvatarStatus.textContent='头像上传失败：'+String(error?.message||error);
+        if(nodes?.myAvatarStatus&&sameSession(session))nodes.myAvatarStatus.textContent='头像上传失败：'+String(error?.message||error);
         recordError('用户头像上传',error);
     }
 }
@@ -6450,6 +6885,8 @@ function chatListMessagePreview(message){
  if(message.recalledAt)return '撤回了一条消息';
  if(message.callState)return phoneCallLabel(message);
  if(message.voice)return '[语音消息]';
+ if(message.virtualPhoto)return '[照片]';
+ if(message.attachment)return '[文件] '+message.attachment.name;
  if(message.sticker||message.image||(Array.isArray(message.images)&&message.images.length))return '[图片]';
  const value=String(message.text||'').trim();
  if(/^\[(?:表情包|图片)[^\]]*\]/.test(value))return '[图片]';
@@ -6458,7 +6895,16 @@ function chatListMessagePreview(message){
 function renderChatLists(ctx,char,data) {
  for(const key of ['recentChats','contactsList','requestsList','storyPeopleList'])nodes[key]?.replaceChildren();
  if(!char||!data)return;
- const story=readRootData(ctx),ids=[PRIMARY_CONTACT_ID,...story.contacts.map(c=>c.id)];
+ const story=readRootData(ctx);
+ const present=new Set(story.contacts.map(person=>npcAccountKey(person)));
+ for(const [key,profile] of Object.entries(readPhoneAccounts(ctx).people||{})){
+  if(!key.startsWith('npc:')||!profile.name||present.has(npcAccountKey(profile)))continue;
+  const button=document.createElement('button');button.type='button';
+  button.textContent='添加共享资料：'+(profile.remark||profile.name);
+  button.addEventListener('click',()=>void addSharedNpcProfile(key));
+  nodes.storyPeopleList?.append(button);
+ }
+ const ids=[PRIMARY_CONTACT_ID,...story.contacts.map(c=>c.id)];
  const pins=pinnedChatIds(story),threads=[];
  const orderFor=key=>{const index=pins.indexOf(key);return index<0?Number.POSITIVE_INFINITY:index;};
  const timestamp=message=>{
@@ -6945,6 +7391,21 @@ function populateNpcWorldSelect() {
     if(names.includes(selected))nodes.npcWorldSelect.value=selected;
 }
 
+async function addSharedNpcProfile(key) {
+    const ctx=context();
+    const profile=readPhoneAccounts(ctx).people?.[key];
+    if(busy||!profile?.name)return;
+    const data=structuredClone(readRootData(ctx));
+    if(data.contacts.length>=60)return setStatus('当前存档最多添加 60 位 NPC','error');
+    if(data.contacts.some(person=>npcAccountKey(person)===npcAccountKey(profile)))return;
+    const id='npc:'+Date.now().toString(36)+Math.random().toString(36).slice(2,9);
+    const {name,description,personality}=profile;
+    data.contacts.push({id,kind:'npc',name,description,personality,source:'shared',createdAt:new Date().toISOString()});
+    data.conversations[id]={messages:[],friendship:{state:'stranger'}};
+    try {await writeData(ctx,{...data,__contactId:PRIMARY_CONTACT_ID});switchContact(id,'profile');}
+    catch(error){setStatus(recordError('添加共享联系人',error),'error');}
+}
+
 async function addNpcContact() {
     if (busy) return;
     const ctx=context();
@@ -6956,6 +7417,7 @@ async function addNpcContact() {
     if (personaNames(ctx).has(name)) return setStatus('不能添加当前人设本人','error');
     if (!description) return setStatus('请填写 NPC 设定，避免模型凭空编造人物','error');
     const root=structuredClone(readRootData(ctx));
+    if (root.contacts.some(person=>npcAccountKey(person)===npcAccountKey({name})))return setStatus('当前存档已有同名联系人','error');
     if (root.contacts.length>=60) return setStatus('当前存档最多添加 60 位 NPC','error');
     const id='npc:'+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
     root.contacts.push({id,kind:'npc',name,remark:'',relationship,description,source:'manual',createdAt:new Date().toISOString()});
@@ -6967,22 +7429,11 @@ async function addNpcContact() {
     } catch(e) {setStatus(recordError('保存 NPC 联系人',e),'error');}
 }
 async function saveContactRemark() {
-    if (busy) return;
-    const ctx=context();
-    const remark=nodes.contactRemark.value.trim().slice(0,60);
-    if (activeContactId===PRIMARY_CONTACT_ID) {
-        const data=structuredClone(readRootData(ctx));
-        data.primaryRemark=remark;
-        try {await writeData(ctx,{...data,__contactId:PRIMARY_CONTACT_ID});render();}
-        catch(e){setStatus(recordError('保存备注',e),'error');}
-        return;
-    }
-    const data=structuredClone(readRootData(ctx));
-    const target=data.contacts.find(c=>c.id===activeContactId);
-    if (!target) return;
-    target.remark=remark;
-    try {await writeData(ctx,{...data,__contactId:PRIMARY_CONTACT_ID});render();}
-    catch(e){setStatus(recordError('保存备注',e),'error');}
+    if(busy)return;
+    try {
+        editPhoneAccount(context(),activeContactId,{remark:nodes.contactRemark.value.trim().slice(0,60)});
+        render();
+    }catch(error){setStatus(recordError('保存备注',error),'error');}
 }
 async function removeNpcContact() {
     if(busy||activeContactId===PRIMARY_CONTACT_ID) return;
@@ -7009,33 +7460,28 @@ async function updateAvatar(side, file) {
         const image=await encodeAvatarPhoto(file);
         finishFilePicker();
         if (!sameSession(session)) return;
-        const data=structuredClone(readData(ctx));
-        data.avatars ||= {};
-        data.avatars[side]=image;
-        await writeData(ctx,data);
+        editPhoneAccount(ctx,side==='user'?'user':session.contactId,{avatar:image});
         if (sameSession(session)) {render();setStatus(side==='character'?'角色头像已更换':'我的头像已更换');}
-    }catch(e) {finishFilePicker();setStatus(recordError('保存头像',e),'error');}
+    }catch(e) {finishFilePicker();if(sameSession(session))setStatus(recordError('保存头像',e),'error');}
 }
 async function resetAvatar(side) {
     const ctx=context();
     if (!selectedCharacter(ctx)||busy) return;
-    const data=structuredClone(readData(ctx));
-    if (data.avatars) delete data.avatars[side];
-    try { await writeData(ctx,data);render(); }
+    try {editPhoneAccount(ctx,side==='user'?'user':activeContactId,{avatar:''});render();}
     catch(e) {setStatus(recordError('重置头像',e),'error');}
 }
 function exportChatPayload(ctx,data) {
     return {format:'gujiguji-chat',version:1,character:getCharacterName(selectedCharacter(ctx)),exportedAt:new Date().toISOString(),
         messages:data.messages.map(({id,from,text,storyTime,createdAt,image,images,sharePost,sticker,stickerName,stickerImages,
-            replyTo,replyQuote,voice,callSpeech,callState,connectedAt,endedAt,recalledAt,photoCaption})=>({
+            replyTo,replyQuote,voice,callSpeech,callState,connectedAt,endedAt,recalledAt,photoCaption,virtualPhoto,attachment,audio,transcript,voiceDuration})=>({
             id,from,text,storyTime,createdAt,image,images,sharePost,sticker,stickerName,stickerImages,
-            replyTo,replyQuote,voice,callSpeech,callState,connectedAt,endedAt,recalledAt,photoCaption,
+            replyTo,replyQuote,voice,callSpeech,callState,connectedAt,endedAt,recalledAt,photoCaption,virtualPhoto,attachment,audio,transcript,voiceDuration,
         }))};
 }
 function parseChatImport(raw) {
     const obj=JSON.parse(raw);
     if(!obj||obj.format!=='gujiguji-chat'||obj.version!==1||!Array.isArray(obj.messages)||obj.messages.length>10000)
-        throw new Error('不是受支持的咕叽咕机聊天记录');
+        throw new Error('不是受支持的咕机聊天记录');
     const imported=obj.messages.map((m,i)=>{
         if(!m||!['user','character','system'].includes(m.from)||typeof m.text!=='string'||m.text.length>50000)
             throw new Error('第'+(i+1)+'条消息格式不合法');
@@ -7048,7 +7494,11 @@ function parseChatImport(raw) {
         const images=Array.isArray(m.images)?m.images.filter(src=>typeof src==='string'&&dataImage.test(src)&&src.length<1600000).slice(0,9):[];
         const stickerImages=Array.isArray(m.stickerImages)?m.stickerImages.filter(validStickerImage).slice(0,5):[];
         const sharePost=m.sharePost&&typeof m.sharePost==='object'?makeShareSnapshot(m.sharePost):null;
-        return {...row,...(image?{image}:{}),...(images.length?{images}:{}),...(sharePost?.text?{sharePost}:{}),
+        const attachment=normalizedChatAttachment(m.attachment);
+        const audio=m.voice&&validVoiceAudio(m.audio)?m.audio:'';
+        return {...row,...(m.virtualPhoto===true?{virtualPhoto:true}:{}),...(attachment?{attachment}:{}),
+            ...(audio?{audio}:{}),...(typeof m.transcript==='string'?{transcript:m.transcript.slice(0,5000)}:{}),
+            ...(Number.isFinite(m.voiceDuration)&&m.voiceDuration>0?{voiceDuration:m.voiceDuration}:{}),...(image?{image}:{}),...(images.length?{images}:{}),...(sharePost?.text?{sharePost}:{}),
             ...((image||images.length)&&m.photoCaption===true?{photoCaption:true}:{}),
             ...((image||stickerImages.length)&&m.sticker===true?{sticker:true}:{}),
             ...((m.sticker===true||stickerImages.length)?{stickerName:String(m.stickerName||'').slice(0,180)}:{}),
@@ -7118,6 +7568,166 @@ async function clearOrDeleteChat(deleteConversation=false) {
 }
 
 
+let chatLibraryOrigin=null;
+let chatLibraryBusy=false;
+
+function favoriteSnapshot(message) {
+    const {text,virtualPhoto,attachment,voice,audio,transcript,voiceDuration,image,images,
+        photoCaption,sticker,stickerName,stickerImages,sharePost}=message;
+    return structuredClone({text,virtualPhoto,attachment,voice,audio,transcript,voiceDuration,image,images,
+        photoCaption,sticker,stickerName,stickerImages,sharePost});
+}
+
+function favoriteMessages(data) {
+    return Array.isArray(data.chatFavorites)?data.chatFavorites:[];
+}
+
+async function saveChatFavorite(kind,id,message) {
+    if(!message||message.recalledAt||message.paymentId||message.paymentReceiptId||message.callState)
+        return notifyInteraction('此消息无法收藏','error');
+    const ctx=context(),data=structuredClone(readRootData(ctx));
+    const key=JSON.stringify([kind,id,message.id]);
+    const list=favoriteMessages(data);
+    if(list.some(entry=>entry.id===key))return notifyInteraction('已在收藏中','info');
+    if(list.length>=100)return notifyInteraction('收藏已满，请先移除旧收藏','error');
+    const source=kind==='group'?data.groupChats?.find?.(group=>group.id===id)?.name:contactDisplayName(ctx,id);
+    data.chatFavorites=[...list,{id:key,source,message:favoriteSnapshot(message)}];
+    try {await writeData(ctx,data);if(context()?.chatMetadata===ctx.chatMetadata)notifyInteraction('已收藏','success');}
+    catch(error){if(context()?.chatMetadata===ctx.chatMetadata)notifyInteraction(recordError('收藏消息',error),'error');}
+}
+
+function openChatLibrary(mode,groupId='') {
+    const ctx=context();
+    if(!selectedCharacter(ctx))return;
+    chatLibraryOrigin={mode,groupId,contactId:activeContactId,groupReturn:groupsReturnScreen,
+        metadata:ctx.chatMetadata,accountScope:phoneAccountScope(ctx)};
+    nodes.libraryFileName.value='';
+    nodes.libraryFileDescription.value='';
+    setScreen('chatLibrary');
+}
+
+function renderChatLibrary() {
+    const origin=chatLibraryOrigin,ctx=context();
+    if(!nodes?.libraryEntries||!origin)return;
+    const files=origin.mode==='files',story=readRootData(ctx);
+    nodes.title.textContent=files?'文件':'收藏';
+    nodes.libraryFiles.hidden=!files;
+    nodes.libraryEntries.replaceChildren();
+    if(files)return;
+    const make=(tag,label)=>{const node=document.createElement(tag);if(label)node.textContent=label;return node;};
+    const targets=[
+        ...[PRIMARY_CONTACT_ID,...story.contacts.map(person=>person.id)]
+            .filter(id=>friendshipState(readData(ctx,id))==='friends')
+            .map(id=>['contact:'+id,contactDisplayName(ctx,id)]),
+        ...(Array.isArray(story.groupChats)?story.groupChats:[]).map(group=>['group:'+group.id,group.remark||group.name||'群聊'])
+    ];
+    for(const entry of favoriteMessages(story).slice().reverse()){
+        const row=make('article');row.className='lp-favorite-entry';
+        row.append(make('small',entry.source||'聊天消息'));
+        const message=entry.message,media=renderChatMedia(message);
+        if(media)row.append(media);
+        else {
+            if(visiblePhoneMessageText(message))row.append(make('p',messageQuoteText(message,true)));
+            for(const src of [message.image,...(message.images||[]),...(message.stickerImages||[])].filter(value=>ALBUM_IMAGE_RE.test(value||''))){
+                const image=make('img');image.src=src;image.alt='收藏的聊天图片';image.loading='lazy';row.append(image);
+            }
+        }
+        const actions=make('div');actions.className='lp-favorite-actions';
+        const select=make('select');select.setAttribute('aria-label','选择转发目标');
+        for(const [id,label] of [['','选择会话'],...targets]){
+            const option=make('option',label);option.value=id;select.append(option);
+        }
+        const forward=make('button','转发');forward.type='button';forward.disabled=!targets.length;
+        forward.addEventListener('click',()=>void forwardChatFavorite(entry.id,select.value));
+        const remove=make('button','取消收藏');remove.type='button';
+        remove.addEventListener('click',()=>void removeChatFavorite(entry.id));
+        actions.append(select,forward,remove);row.append(actions);nodes.libraryEntries.append(row);
+    }
+    if(!nodes.libraryEntries.children.length)nodes.libraryEntries.append(make('p','暂无收藏。长按聊天消息即可收藏。'));
+}
+
+function activeChatLibrary() {
+    const ctx=context(),origin=chatLibraryOrigin;
+    return activeScreen==='chatLibrary'&&root?.classList.contains('lp-open')&&origin
+        &&ctx?.chatMetadata===origin.metadata&&phoneAccountScope(ctx)===origin.accountScope ?origin:null;
+}
+
+function closeChatLibrary() {
+    const origin=activeChatLibrary();
+    if(!origin){setScreen('chatList');return;}
+    setScreen(origin.groupId?'groups':'chat',{preserveGroup:true,groupReturn:origin.groupReturn});
+}
+
+async function removeChatFavorite(id) {
+    if(!activeChatLibrary()||chatLibraryBusy||busy)return;
+    const ctx=context(),data=structuredClone(readRootData(ctx));
+    data.chatFavorites=favoriteMessages(data).filter(entry=>entry.id!==id);
+    chatLibraryBusy=true;
+    try {await writeData(ctx,data);if(activeChatLibrary())renderChatLibrary();}
+    catch(error){if(activeChatLibrary())notifyInteraction(recordError('取消收藏',error),'error');}
+    finally{chatLibraryBusy=false;}
+}
+
+async function forwardChatFavorite(id,target) {
+    const origin=activeChatLibrary();
+    if(!origin||chatLibraryBusy||busy)return;
+    if(!target)return notifyInteraction('请选择转发会话','error');
+    const ctx=context(),story=readRootData(ctx),entry=favoriteMessages(story).find(entry=>entry.id===id);
+    if(!entry)return;
+    const [kind,destination]=[target.slice(0,target.indexOf(':')),target.slice(target.indexOf(':')+1)];
+    chatLibraryBusy=true;
+    try {
+        const {text,...fields}=favoriteSnapshot(entry.message);
+        if(kind==='group'){
+            const controller=await loadGroupsController();
+            if(!controller||activeChatLibrary()!==origin)return;
+            await controller.sendGroupMessage(destination,text,fields,{preserveDraft:true});
+        }else{
+            if(!validContactId(story,destination)||friendshipState(readData(ctx,destination))!=='friends')
+                throw Error('该联系人当前无法接收消息');
+            const data=structuredClone(readData(ctx,destination));
+            appendPhoneMessage(data,'user',text,fields);
+            data.chatDeleted=false;
+            await writeData(ctx,data);
+        }
+        if(activeChatLibrary())notifyInteraction('已转发收藏','success');
+    }catch(error){if(activeChatLibrary())notifyInteraction(recordError('转发收藏',error),'error');}
+    finally{chatLibraryBusy=false;}
+}
+
+async function sendChatLibraryFile(file=null,asAudio=false) {
+    const origin=activeChatLibrary(),ctx=context();
+    if(!origin||chatLibraryBusy||busy)return;
+    chatLibraryBusy=true;
+    try {
+        let content;
+        if(asAudio)content=await encodeVoiceFile(file);
+        else{
+            const attachment=file?await encodeChatFile(file):normalizedChatAttachment({
+                name:nodes.libraryFileName.value,description:nodes.libraryFileDescription.value
+            });
+            if(!attachment)throw Error('请填写文件名称');
+            content={text:'[文件] '+attachment.name,attachment};
+        }
+        if(activeChatLibrary()!==origin)return;
+        const {text,...fields}=content;
+        if(origin.groupId){
+            const controller=await loadGroupsController();
+            if(!controller||activeChatLibrary()!==origin)return;
+            await controller.sendGroupMessage(origin.groupId,text,fields,{preserveDraft:true});
+        }else{
+            if(!validContactId(readRootData(ctx),origin.contactId)||friendshipState(readData(ctx,origin.contactId))!=='friends')
+                throw Error('该联系人当前无法接收文件');
+            const data=structuredClone(readData(ctx,origin.contactId));
+            appendPhoneMessage(data,'user',text,fields);
+            data.chatDeleted=false;
+            await writeData(ctx,data);
+        }
+        if(activeChatLibrary()===origin){closeChatLibrary();notifyInteraction(asAudio?'语音已发送':'文件已发送','success');}
+    }catch(error){if(activeChatLibrary()===origin)notifyInteraction(recordError('发送文件',error),'error');}
+    finally{chatLibraryBusy=false;}
+}
+
 let messageHoldTimer=null;
 function openMessageActions(id,anchor=null){
  if(busy||!nodes?.messageActions)return;
@@ -7141,19 +7751,19 @@ function closeMessageActions(){
  selectedMessageId=null;
  if(nodes?.messageActions)nodes.messageActions.hidden=true;
 }
-function attachMessageHold(bubble,id){
+function attachMessageHold(bubble,id,activate=()=>openMessageActions(id,bubble)){
  let px=0,py=0;
  const stop=()=>{if(messageHoldTimer)clearTimeout(messageHoldTimer);messageHoldTimer=null;};
  bubble.addEventListener('pointerdown',e=>{
   if(e.pointerType!=='touch'&&e.pointerType!=='pen')return;
   stop();px=e.clientX;py=e.clientY;
-  messageHoldTimer=setTimeout(()=>{messageHoldTimer=null;openMessageActions(id,bubble);},470);
+  messageHoldTimer=setTimeout(()=>{messageHoldTimer=null;if(bubble.isConnected!==false)activate();},470);
  },{passive:true});
  bubble.addEventListener('pointermove',e=>{
   if(Math.abs(e.clientX-px)>9||Math.abs(e.clientY-py)>9)stop();
  },{passive:true});
  for(const type of ['pointerup','pointercancel','pointerleave'])bubble.addEventListener(type,stop,{passive:true});
- bubble.addEventListener('contextmenu',event=>{event.preventDefault();stop();openMessageActions(id,bubble);});
+ bubble.addEventListener('contextmenu',event=>{event.preventDefault();stop();activate();});
 }
 
 function clearQuote() {
@@ -7166,7 +7776,10 @@ async function handleMessageOperation(action) {
     const current=readData(ctx);
     const msg=current.messages.find(x=>x.id===selectedMessageId);
     if(!msg||msg.recalledAt||busy)return closeMessageActions();
-    if(action==='saveSticker'){
+    if(action==='favorite'){
+        closeMessageActions();
+        return saveChatFavorite('contact',activeContactId,msg);
+    } else if(action==='saveSticker'){
         const image=msg.image||msg.stickerImages?.[0];
         if(!image)return setStatus('这条消息没有图片','error');
         const label=window.prompt('表情包名称／关键词',msg.stickerName||'');
@@ -7180,6 +7793,7 @@ async function handleMessageOperation(action) {
     } else if(action==='edit'){
         if(msg.paymentId)return setStatus('转账与红包内容不能直接编辑','error');
         if(msg.from!=='user')return setStatus('只能编辑自己发送的消息','error');
+        if(msg.attachment||msg.audio)return setStatus('附件内容不能直接编辑','error');
         const replacement=window.prompt('编辑这条消息',msg.text);
         if(replacement===null)return;
         const data=structuredClone(current);
@@ -7196,7 +7810,8 @@ async function handleMessageOperation(action) {
         const chosen=targets[Number(choice)-1];
         if(!chosen)return setStatus('选择的联系人无效','error');
         const data=structuredClone(readData(ctx,chosen));
-        appendPhoneMessage(data,'user','[转发] '+msg.text,{forwardFrom:contactDisplayName(ctx)});
+        const {text,...fields}=favoriteSnapshot(msg);
+        appendPhoneMessage(data,'user',text,{...fields,forwardFrom:contactDisplayName(ctx)});
         try{await writeData(ctx,data);setStatus('已转发到 '+contactDisplayName(ctx,chosen));}
         catch(e){setStatus(recordError('转发消息',e),'error');}
     } else if(action==='recall'){
@@ -7620,9 +8235,10 @@ async function jumpStoryTime(amount,unit='minutes') {
 }
 function startChatTool(action) {
     if(action==='photo'){nodes.chatImageInput.click();return;}
+    if(action==='favorites'||action==='files'){nodes.morePanel.hidden=true;openChatLibrary(action);return;}
     if(action==='location'){
         const location=window.prompt('输入故事中的地点');
-        if(location?.trim()){nodes.input.value='[分享位置] '+location.trim().slice(0,160);nodes.input.focus();}
+        if(location?.trim()){nodes.input.value='[分享位置] '+location.trim().slice(0,160);nodes.input.dispatchEvent(new Event('input'));nodes.input.focus();}
     } else if(action==='transfer'||action==='redpacket'){
         openPaymentForm(action);
     } else if(action==='call'){
@@ -7748,7 +8364,8 @@ function renderMessages(data){
   const located=!payment?locationCard(message.text):null;
   const text=resolvePhonePlaceholders(visiblePhoneMessageText(message),ctx,character);
   if(message.callState)bubble.append(renderPhoneCall(message));
-  else if(message.voice)bubble.append(renderVoiceMessage(text));
+  else if(message.voice)bubble.append(renderVoiceMessage({...message,text},message.from==='user'?'user':activeContactId,{auto:index>=list.length-6}));
+  else if(message.virtualPhoto||message.attachment){const media=renderChatMedia(message);if(media)bubble.append(media);}
   else if(located){bubble.classList.add('lp-location-shell');bubble.append(located);}
   else bubble.textContent=text;
   if(message.sharePost){
@@ -8002,11 +8619,15 @@ async function sendUserMessage(text,image='',sticker=null,extra={}) {
     const session=captureSession(ctx);
     const data=structuredClone(readData(ctx));
     const quoted=data.messages.find(x=>x.id===quotedMessageId&&!x.recalledAt);
-    const speaking=!image&&!sticker&&!extra.stickerImages?.length&&!extra.images?.length&&activePhoneCall(data.messages)?.callState==='connected';
-    const message=appendPhoneMessage(data,'user',content,{...extra,...(speaking?{callSpeech:true}:{})});
-    if(quoted){message.replyTo=quoted.id;message.replyQuote=messageQuoteText(quoted).slice(0,180);}
-    if(image)message.image=image;
-    if(sticker){message.sticker=true;message.stickerName=sticker.label;}
+    const payload={...extra,...(image?{image}:{}),...(sticker?{sticker:true,stickerName:sticker.label}:{})};
+    const parts=sticker? [{text:content,...payload}]:splitVirtualPhotos(content,payload);
+    const call=activePhoneCall(data.messages)?.callState==='connected';
+    for(const [index,{text,...fields}] of parts.entries()){
+        const speaking=call&&!fields.virtualPhoto&&!fields.attachment&&!fields.image&&!fields.sticker
+            &&!fields.stickerImages?.length&&!fields.images?.length;
+        appendPhoneMessage(data,'user',text,{...fields,...(speaking?{callSpeech:true}:{}),
+            ...(index===0&&quoted?{replyTo:quoted.id,replyQuote:messageQuoteText(quoted).slice(0,180)}:{})});
+    }
     data.chatDeleted=false;
     const job=startBusy('send');
     recordActivity('发送消息','仅保存玩家消息，不调用模型；可继续发送或点「生成」。');
@@ -8021,7 +8642,10 @@ async function sendUserMessage(text,image='',sticker=null,extra={}) {
     }catch(e){if(sameSession(session))setStatus(recordError('发送消息',e),'error');}
     finally{finishBusy(job);if(mounted)render();}
 }
-async function send() { return sendUserMessage(nodes.input.value); }
+async function send() {
+    if(!nodes.input.value.trim())return generateReply();
+    return sendUserMessage(nodes.input.value,'',null,voiceCompose?{voice:true}:{});
+}
 
 function rememberFriendship(data, nextState, notice) {
     const from = friendshipState(data);
@@ -8187,7 +8811,7 @@ function openPhone() {
         root.classList.add('lp-open');
         if (typeof panel.showModal === 'function' && !panel.open) panel.showModal();
         syncPhoneViewport();
-        nodes.launcher.setAttribute('aria-label', '隐藏咕叽咕机');
+        nodes.launcher.setAttribute('aria-label', '隐藏咕机');
         securityUnlocked=!phoneLockSettings().enabled;
         lockSetupStep=0;lockVerifyAttempt++;
         if(nodes?.lockPin){nodes.lockPin.value='';nodes.lockRepeat.value='';}
@@ -8211,19 +8835,36 @@ function openPhone() {
             if (!panel.isConnected || bounds.width < 100 || bounds.height < 100 || !intersectsViewport || modalMissing) {
                 const detail = `手机主屏未进入可见区域（面板 ${Math.round(bounds.left)},${Math.round(bounds.top)}，${Math.round(bounds.width)}×${Math.round(bounds.height)}；视口 ${Math.round(viewportWidth)}×${Math.round(viewportHeight)}；弹窗 ${panel.open ? '已打开' : '未打开'}）`;
                 recordError('打开手机', new Error(detail));
-                window.alert(`咕叽咕机启动错误：${detail}`);
+                window.alert(`咕机启动错误：${detail}`);
             }
         }, 650);
     } catch (error) {
         const detail = recordError('打开手机', error);
-        window.alert(`咕叽咕机启动错误：${detail}`);
+        window.alert(`咕机启动错误：${detail}`);
     }
+}
+
+function resetChatComposer() {
+    lastAccountRead=null;
+    resetVoiceRequests();
+    if(busy){
+        busyJobId++;
+        busy=false;busyKind='';
+        if(activityTicker)clearInterval(activityTicker);
+        activityTicker=null;
+    }
+    voiceCompose=false;
+    if(messageHoldTimer){clearTimeout(messageHoldTimer);messageHoldTimer=null;}
+    if(nodes?.input)nodes.input.value='';
+    closeMessageActions();
+    clearQuote();
 }
 
 function closePhone() {
     if (!mounted || !root) return;
     dismissPhoneConfirmation?.();
     phoneInteraction?.pause();
+    resetVoiceRequests();
     albumController?.endPhoneSession?.();
     // Only closing the entire virtual phone invalidates generated Qunxing posts.
     weiboController?.endPhoneSession?.();
@@ -8233,7 +8874,7 @@ function closePhone() {
     void tickStoryClock({onClose:true});
     const panel = root.querySelector('.lp-panel');
     if (panel?.open && typeof panel.close === 'function') panel.close();
-    nodes.launcher.setAttribute('aria-label', '打开咕叽咕机');
+    nodes.launcher.setAttribute('aria-label', '打开咕机');
     scheduleLauncherProbe('关闭小手机后');
 }
 
@@ -8253,12 +8894,12 @@ function installWandEntry() {
     button.className = 'list-group-item flex-container flexGap5 gujiguji-wand-button';
     button.setAttribute('role', 'button');
     button.setAttribute('tabindex', '0');
-    button.setAttribute('aria-label', '打开咕叽咕机');
+    button.setAttribute('aria-label', '打开咕机');
     const icon = document.createElement('div');
     icon.className = 'fa-solid fa-mobile-screen-button extensionsMenuExtensionButton';
     icon.setAttribute('aria-hidden', 'true');
     const title = document.createElement('span');
-    title.textContent = '咕叽咕机';
+    title.textContent = '咕机';
     button.append(icon, title);
     button.addEventListener('click', openPhone);
     button.addEventListener('keydown', event => {
@@ -8271,7 +8912,7 @@ function installWandEntry() {
     container.append(button);
     menu.append(container);
     wandEntry = container;
-    recordActivity('启动入口', '魔法棒菜单已注册「咕叽咕机」。', 'success');
+    recordActivity('启动入口', '魔法棒菜单已注册「咕机」。', 'success');
     return true;
 }
 
@@ -8280,7 +8921,7 @@ function restoreDefaultThemeFromHost(){
  const ctx=context();
  if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')
   return window.alert('当前酒馆无法保存扩展设置');
- if(!window.confirm('恢复咕叽咕机的默认主题？当前选择会变回琉璃繁缕，已保存的其他主题资料及聊天数据不会删除。'))return;
+ if(!window.confirm('恢复咕机的默认主题？当前选择会变回琉璃繁缕，已保存的其他主题资料及聊天数据不会删除。'))return;
  const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
  settings.theme={...(settings.theme||{}),palette:'swiss',font:'system',desktopEffect:'slide',
   wallpaper:'',bindWallpaper:false,customCss:'',customCssEnabled:false};
@@ -8294,7 +8935,7 @@ function resetPhonePasswordFromHost(){
  const ctx=context();
  if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')
   return window.alert('当前酒馆无法保存扩展设置');
- if(!window.confirm('重置咕叽咕机锁屏密码？聊天、订单、角色与其他数据不会删除。下次打开需重新设置新密码。'))return;
+ if(!window.confirm('重置咕机锁屏密码？聊天、订单、角色与其他数据不会删除。下次打开需重新设置新密码。'))return;
  const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
  delete settings.lock;lockSetupStep=0;lockVerifyAttempt++;securityUnlocked=false;
  ctx.saveSettingsDebounced();
@@ -8312,12 +8953,12 @@ function installExtensionSettingsEntry() {
     const drawer=document.createElement('div');drawer.className='inline-drawer wide100p';
     const header=document.createElement('div');header.className='inline-drawer-toggle inline-drawer-header';
     header.setAttribute('role','button');header.setAttribute('tabindex','0');
-    const title=document.createElement('b');title.textContent='咕叽咕机 · GujiGuji';
+    const title=document.createElement('b');title.textContent='咕机 · Guji';
     const chevron=document.createElement('div');chevron.className='fa-solid fa-circle-chevron-down inline-drawer-icon down';
     header.append(title,chevron);
     header.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();header.click();}});
     const controls=document.createElement('div');controls.className='inline-drawer-content gujiguji-host-controls';
-    const open=document.createElement('button');open.type='button';open.className='menu_button menu_button_icon';open.textContent='打开咕叽咕机';
+    const open=document.createElement('button');open.type='button';open.className='menu_button menu_button_icon';open.textContent='打开咕机';
     open.addEventListener('click',openPhone);
     const label=document.createElement('label');label.className='checkbox_label';
     const checkbox=document.createElement('input');checkbox.id='gujiguji-host-floating';checkbox.type='checkbox';
@@ -8346,15 +8987,15 @@ function makeUI() {
     const container = document.createElement('div');
     container.id = ROOT_ID;
     container.innerHTML = `
-      <dialog class="lp-panel" aria-label="咕叽咕机" aria-modal="true">
+      <dialog class="lp-panel" aria-label="咕机" aria-modal="true">
         <header class="lp-header">
           <button type="button" class="lp-back" data-lp="back" aria-label="返回上一层" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-          <div class="lp-heading"><div class="lp-title" data-lp="title">咕叽咕机</div>
+          <div class="lp-heading"><div class="lp-title" data-lp="title">咕机</div>
                <div class="lp-subtitle" data-lp="subtitle">故事中的小手机</div></div>
           <button type="button" class="lp-header-menu lp-album-header-options" data-lp="albumOptions" aria-label="相册说明与设置" hidden>···</button>
           <button type="button" class="lp-header-menu lp-group-header-options" data-lp="groupOptions" aria-label="群聊设置" hidden>···</button>
           <button type="button" class="lp-header-menu" data-lp="chatMenu" aria-label="聊天设置" hidden>···</button>
-          <button type="button" class="lp-close" data-lp="close" aria-label="关闭咕叽咕机">×</button>
+          <button type="button" class="lp-close" data-lp="close" aria-label="关闭咕机">×</button>
         </header>
         <button type="button" class="lp-inline-notification lp-message-banner" data-lp="inlineNotification" aria-label="查看新消息" hidden></button>
          <div class="lp-interaction-feedback" data-lp="interactionFeedback" role="status" aria-live="polite" hidden></div>
@@ -8613,6 +9254,12 @@ function makeUI() {
       </label>
       <div data-lp="messageBannerStatus" class="lp-me-notification-note" role="status">开启后可点击横幅查看对应内容。</div>
     </div>
+    <details class="lp-me-section">
+      <summary>语音消息</summary>
+      <label class="lp-checkline"><input type="checkbox" data-lp="voiceAutoTranscribe" /> 自动将音频转为文字</label>
+      <label class="lp-checkline"><input type="checkbox" data-lp="voiceAutoSynthesize" /> 自动合成虚拟语音</label>
+      <button type="button" data-lp="voiceSavePreferences">保存语音偏好</button>
+    </details>
     <details class="lp-me-section lp-autonomy" open>
       <summary>角色自主活动 <span>消息与朋友圈频率</span></summary>
       <p>可独立设置角色和 NPC 自主私聊、朋友圈的间隔。默认关闭；仅酒馆页面运行时检查，不会在应用被关闭后后台生成。</p>
@@ -8708,6 +9355,7 @@ function makeUI() {
           </div>
 
  <div class="lp-profile-card"><button type="button" class="lp-profile-chat" data-lp-open="chat">进入聊天</button></div>
+ <div class="lp-profile-card"><button type="button" class="lp-profile-chat" data-lp="contactVoice">语音音色</button></div>
  <div class="lp-profile-card"><div class="lp-profile-card-title">朋友圈</div><div data-lp="contactMomentList" class="lp-contact-moments"></div></div>
 </section>
 <section class="lp-screen lp-profile" data-lp-screen="contactManage" aria-label="管理联系人资料" hidden>
@@ -8755,6 +9403,7 @@ function makeUI() {
           <div class="lp-chat-error" data-lp="chatError" hidden></div>
           <div class="lp-messages" data-lp="messages" role="log" aria-label="手机聊天记录"></div>
           <div class="lp-message-actions" data-lp="messageActions" hidden>
+            <button type="button" data-message-action="favorite">收藏</button>
             <button type="button" data-message-action="quote">引用</button>
             <button type="button" data-message-action="forward">转发</button>
             <button type="button" data-message-action="edit">编辑</button>
@@ -8810,10 +9459,10 @@ function makeUI() {
           </div>
           <div class="lp-composer">
             <button type="button" class="lp-tool-btn" data-chat-tool="emoji" aria-label="表情包">☺</button>
+            <button type="button" class="lp-tool-btn lp-voice-toggle" data-lp="voiceToggle" aria-label="切换语音输入" aria-pressed="false">语音</button>
             <textarea data-lp="input" rows="1" placeholder="发送消息" aria-label="手机消息内容"></textarea>
             <button type="button" class="lp-tool-btn" data-chat-tool="more" aria-label="更多功能">＋</button>
-            <button type="button" data-lp="send" aria-label="发送消息，不调用模型" title="只发送这条消息，可连续发送多条">发送</button>
-            <button type="button" data-lp="generate" aria-label="生成角色回复，调用一次 API" title="让角色回复以上消息（1 次 API 请求）" disabled>生成</button>
+            <button type="button" data-lp="send" aria-label="生成角色回复" disabled>生成</button>
           </div>
           <div class="lp-emoji-panel" data-lp="emojiPanel" hidden></div>
           <div class="lp-more-panel" data-lp="morePanel" hidden>
@@ -8823,6 +9472,21 @@ function makeUI() {
             <button type="button" data-chat-tool="redpacket">红包</button>
             <button type="button" data-chat-tool="location">定位</button>
             <button type="button" data-chat-tool="time">跳转时间</button>
+            <button type="button" data-chat-tool="favorites">收藏</button>
+            <button type="button" data-chat-tool="files">文件</button>
+          </div>
+        </section>
+        <section class="lp-screen lp-chatlist" data-lp-screen="chatLibrary" aria-label="聊天收藏与文件" hidden>
+          <div class="lp-list-body lp-chat-library">
+            <div class="lp-library-files" data-lp="libraryFiles" hidden>
+              <label>选择真实文件（最多 1 MB）<input type="file" data-lp="libraryFileInput" /></label>
+              <label>发送音频为语音（最多 2 MB）<input type="file" accept="audio/*" data-lp="libraryAudioInput" /></label>
+              <h3>虚拟文件</h3>
+              <label>文件名称<input data-lp="libraryFileName" maxlength="160" placeholder="例如 行程表.pdf" /></label>
+              <label>文件描述<textarea data-lp="libraryFileDescription" maxlength="1000" rows="3"></textarea></label>
+              <button type="button" data-lp="libraryFileSend">发送虚拟文件</button>
+            </div>
+            <div data-lp="libraryEntries"></div>
           </div>
         </section>
         <section class="lp-screen lp-chatlist" data-lp-screen="chatOptions" aria-label="聊天设置" hidden>
@@ -8850,6 +9514,7 @@ function makeUI() {
               <button type="button" class="lp-settings-nav" data-settings-nav="api"><span>API 连接<small>全局默认、各应用独立配置、已存连接</small></span><b>›</b></button>
               <button type="button" class="lp-settings-nav" data-settings-nav="presets"><span>预设与世界书<small>预设选择、世界书条目与触发</small></span><b>›</b></button>
               <button type="button" class="lp-settings-nav" data-settings-nav="chat"><span>聊天方式<small>消息显示与分条行为</small></span><b>›</b></button>
+              <button type="button" class="lp-settings-nav" data-settings-nav="voice"><span>语音服务<small>音频合成与转写服务商</small></span><b>›</b></button>
               <button type="button" class="lp-settings-nav lp-settings-nav-disabled" disabled aria-disabled="true" title="世界观切换"><span>世界观<small>世界观切换</small></span><b>›</b></button>
               <button type="button" class="lp-settings-nav" data-settings-nav="tutorial"><span>使用教程<small>从添加联系人开始，了解各应用怎么用</small></span><b>›</b></button>
             </div>
@@ -8881,6 +9546,19 @@ function makeUI() {
           <p class="lp-settings-hint">剧情时间仍可通过日历或聊天快捷跳转单独调整，跨午夜会自动更新日期。</p>
           <h3>打开方式</h3>
           <label class="lp-entry-option"><input type="checkbox" data-lp="floatingLauncher" /> 显示悬浮按钮</label>
+          </div>
+          <div class="lp-settings-category" data-settings-category="voice" data-lp="voiceProviders" hidden>
+            <h2>语音服务</h2>
+            <p class="lp-settings-hint">虚拟语音自带文字。安装并注册服务商后，可把文字或音频发送给对应服务进行合成或转写。</p>
+            <h3>文本转语音（TTS）</h3>
+            <label class="lp-field">服务商<select data-voice-provider="synthesize"></select></label>
+            <label class="lp-field">模型<input type="text" data-voice-model="synthesize" /></label>
+            <label class="lp-field">服务端点<input type="url" data-voice-endpoint="synthesize" /></label>
+            <h3>语音转文字（STT）</h3>
+            <label class="lp-field">服务商<select data-voice-provider="transcribe"></select></label>
+            <label class="lp-field">模型<input type="text" data-voice-model="transcribe" /></label>
+            <label class="lp-field">服务端点<input type="url" data-voice-endpoint="transcribe" /></label>
+            <button type="button" class="lp-settings-link" data-lp="voiceSaveServices">保存语音服务</button>
           </div>
           <div class="lp-settings-category" data-settings-category="api" hidden>
           <h2>API 连接</h2>
@@ -8940,7 +9618,7 @@ function makeUI() {
             <details class="lp-tutorial-card" open>
               <summary>第一次使用</summary>
               <ol>
-                <li>在酒馆打开单人角色聊天存档，从魔法棒菜单进入「咕叽咕机」。</li>
+                <li>在酒馆打开单人角色聊天存档，从魔法棒菜单进入「咕机」。</li>
                 <li>打开「咕叽聊 → 通讯录 → 添加联系人」，点当前角色旁的「添加好友」，然后在「新的朋友」同意申请。也可以从角色设定和世界书检索 NPC，或手动创建。</li>
                 <li>打开会话后，可以连续发送几条消息，再点「生成」请角色回复。生成默认沿用酒馆连接，也可以在「设置 → API 连接」为各应用单独配置。</li>
               </ol>
@@ -8967,7 +9645,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕叽咕机 · v0.38.3</p>
+          <p class="lp-settings-hint">咕机 · v0.39.0</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">
@@ -9273,7 +9951,7 @@ function mount() {
       <path d="M21 25.3Q21.2 29.2 24 26Q26.8 29.2 27 25.3" fill="none" stroke="#61466f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`;
     floating.append(floatingIcon);
-    floating.setAttribute('aria-label','打开咕叽咕机，按住可拖动');
+    floating.setAttribute('aria-label','打开咕机，按住可拖动');
     floating.setAttribute('title','轻点打开 · 拖动移动');
     floating.hidden = !floatLauncherEnabled();
     document.body.append(floating);
@@ -9292,7 +9970,7 @@ function mount() {
         'shoppingContent','shoppingTabs','takeoutContent','takeoutTabs','walletBalance','walletPending','walletBills','walletAdjustInput','walletSaveBalance','walletToChat','walletStatus',
         'presetSource','presetInfo','presetEntries','worldBookList','worldSelectionSummary','worldEntries','presetSearch','worldSearch','presetPickerTitle','worldPickerTitle','openPresetPicker','openWorldPicker','saveSelections','restoreAutoSelections','savePresetPicker','saveWorldPicker','selectionSaveStatus','readMainlineMemory','memorySource','phoneToMainline','eventBridge','saveContextSettings','apiInfo','apiMode','apiUrl','apiModel','apiKey','apiKeyState','customApiFields','saveApi','messageStyle','saveMessageStyle','themeFont','themeWallpaper','themeResetWallpaper','themePreset','themeCustomColors','themeSaveColors','themeWallpaperPreview','themeDesktopEffect','interactionMotion','interactionFeedback','themeBindWallpaper','themeName','themeSaveNamed','themeRename','themeDelete','themeExport','themeImport','themeFeedback','themeCssFile','themeCssReset','themeCssStatus','themeFontFile','themeDesktopIconSize','themeDesktopGap','themeBubbleRadius','themeIconTarget','themeIconFile','themeIconReset','themeFloatingIconFile','themeFloatingIconReset','themeCopySelectors',
         'diagnostics', 'diagnosticState', 'copyDiagnostics', 'clearDiagnostics',
-        'messages','messageActions','chatPhotoPreview','quotedPreview','quotedText','cancelQuote','emojiPanel','morePanel','chatImageInput','timeJumpPanel','timeJumpHint','timeJumpCurrent','timeJumpAmount','timeJumpUnit','timeJumpApply','timeJumpClose','paymentPanel','paymentTitle','paymentKind','paymentAmount','paymentNote','paymentBalance','paymentClose','paymentSend','input', 'generate', 'send', 'launcher']
+        'messages','messageActions','chatPhotoPreview','quotedPreview','quotedText','cancelQuote','emojiPanel','morePanel','chatImageInput','timeJumpPanel','timeJumpHint','timeJumpCurrent','timeJumpAmount','timeJumpUnit','timeJumpApply','timeJumpClose','paymentPanel','paymentTitle','paymentKind','paymentAmount','paymentNote','paymentBalance','paymentClose','paymentSend','input','voiceToggle','voiceProviders','voiceAutoTranscribe','voiceAutoSynthesize','voiceSavePreferences','voiceSaveServices','contactVoice','libraryFiles','libraryAudioInput','libraryFileInput','libraryFileName','libraryFileDescription','libraryFileSend','libraryEntries','send','launcher']
         .map(key => [key, key === 'launcher' ? floating : root.querySelector(`[data-lp="${key}"]`)]));
 
     // The camera opens a full compose screen; it does not overlay the feed.
@@ -9464,6 +10142,7 @@ function mount() {
         if(activeScreen==='shopping'&&shoppingController?.back())return;
         if(activeScreen==='takeout'&&takeoutController?.back())return;
         if(activeScreen==='groups'&&groupsController?.back())return;
+        if(activeScreen==='chatLibrary'){closeChatLibrary();return;}
         if(activeScreen==='shareViewer'){setScreen(sharedPostOrigin||'chat');return;}
         setScreen({
           wallet:'home',shopping:'home',takeout:'home',weibo:'home',album:'home',memory:'home',groups:groupsReturnScreen,sharePicker:'weibo',chat:'chatList',
@@ -9564,7 +10243,19 @@ function mount() {
     nodes.themeCopySelectors.addEventListener('click',()=>void copyThemeSelectors());
     // All default icons use the same single-color line style.
     nodes.floatingLauncher.addEventListener('change', event => setFloatLauncherEnabled(event.target.checked));
-    nodes.send.addEventListener('click',send);
+    nodes.send.addEventListener('click',()=>void send());
+    nodes.voiceToggle.addEventListener('click',()=>{voiceCompose=!voiceCompose;updateBusy();nodes.input.focus();});
+    nodes.voiceSaveServices.addEventListener('click',()=>saveVoiceSettings(true));
+    nodes.voiceSavePreferences.addEventListener('click',()=>saveVoiceSettings());
+    nodes.contactVoice.addEventListener('click',editContactVoice);
+    for(const picker of [nodes.libraryFileInput,nodes.libraryAudioInput]){
+        picker.addEventListener('click',beginFilePicker);
+        picker.addEventListener('change',event=>{
+            const file=event.target.files?.[0];event.target.value='';finishFilePicker();
+            if(file)void sendChatLibraryFile(file,picker===nodes.libraryAudioInput);
+        });
+    }
+    nodes.libraryFileSend.addEventListener('click',()=>void sendChatLibraryFile());
     nodes.walletSaveBalance.addEventListener('click',()=>void saveWalletBalance());
     nodes.walletToChat.addEventListener('click',()=>{
         switchContact(PRIMARY_CONTACT_ID,'chat');
@@ -9626,7 +10317,6 @@ function mount() {
             event.preventDefault();event.target.click();
         }
     });
-    nodes.generate.addEventListener('click', () => void generateReply());
     nodes.cancelQuote.addEventListener('click',clearQuote);
     nodes.friendSave.addEventListener('click', saveManualFriendship);
     nodes.addNpcSave.addEventListener('click',()=>void addNpcContact());
@@ -9736,7 +10426,7 @@ function mount() {
         input.style.height=Math.min(input.scrollHeight,max)+'px';
         input.style.overflowY=input.scrollHeight>max?'auto':'hidden';
     };
-    nodes.input.addEventListener('input',resizeChatInput);
+    nodes.input.addEventListener('input',()=>{resizeChatInput();updateBusy();});
     resizeChatInput();
     nodes.input.addEventListener('focus', () => setTimeout(syncPhoneViewport, 120));
     nodes.input.addEventListener('blur', () => setTimeout(syncPhoneViewport, 120));
@@ -9747,7 +10437,7 @@ function mount() {
     nodes.input.addEventListener('keydown', event => {
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
-            send();
+            if(nodes.input.value.trim())void send();
         }
     });
     root.addEventListener('keydown', event => {
@@ -9777,6 +10467,9 @@ function mount() {
         chatChangedHandler = () => {
             dismissPhoneConfirmation?.();
             activeContactId=PRIMARY_CONTACT_ID;
+            resetChatComposer();
+            if(activeScreen==='chatLibrary')setScreen('chatList');
+            if(activeScreen==='groups')groupsController?.open();
             discardChatPhotoDraft();
             if(nodes?.timeJumpPanel)nodes.timeJumpPanel.hidden=true;
             clearQuote();
@@ -9796,6 +10489,18 @@ function mount() {
             void loadPhoneMemoryController().then(module=>module?.tick());
         };
         listeningSource.on(listeningEvent, chatChangedHandler);
+    }
+    if(ctx?.eventSource?.on&&ctx.eventTypes?.PERSONA_CHANGED){
+        const event=ctx.eventTypes.PERSONA_CHANGED;
+        const handler=()=>{
+            resetChatComposer();
+            if(activeScreen==='chatLibrary')setScreen('chatList');
+            if(activeScreen==='groups')groupsController?.open();
+            if(activeScreen==='weibo')weiboController?.open();
+            render();
+        };
+        ctx.eventSource.on(event,handler);
+        bridgeListeners.push({source:ctx.eventSource,event,handler});
     }
     // These events are emitted after edits, swipes, deletions and completed replies.
     // Reconcile against the currently active message branch instead of trusting

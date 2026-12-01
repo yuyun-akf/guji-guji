@@ -11,10 +11,8 @@ test('module syntax and bootstrap version agree with the manifest',()=>{
  const manifest=JSON.parse(read('manifest.json'));
  assert.ok(bootstrap.includes("const VERSION = '"+manifest.version+"'"));
  assert.ok(bootstrap.includes("index.js?v="+manifest.version+"'"));
- assert.ok(index.includes('memory.js?v=0.38.2'));
- assert.ok(index.includes('weibo.js?v=0.36.6&'));
- assert.ok(index.includes('album.js?v=0.38.2'));
- assert.ok(index.includes('groups.js?v='+manifest.version));
+ for(const module of ['memory','weibo','album','groups','shopping','takeout'])
+  assert.ok(index.includes(module+'.js?v='+manifest.version+"'"));
  for(const source of [index,album,groups,read('weibo.js'),read('memory.js'),bootstrap])
   assert.doesNotThrow(()=>new Function(source.replace(/^export /gm,'')));
 });
@@ -42,7 +40,7 @@ test('update notice checks for a newer version and announces it once per session
  await Promise.all([active(),active()]);
  assert.equal(requests,1);
  await check()();
- assert.deepEqual(notices,['咕叽咕机 v'+newer+' 已发布，请到「管理扩展」更新。']);
+ assert.deepEqual(notices,['咕机 v'+newer+' 已发布，请到「管理扩展」更新。']);
  version=installed;
  await check()();
  assert.equal(notices.length,1);

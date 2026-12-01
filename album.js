@@ -1,4 +1,4 @@
-/* 咕叽咕机共享素材库：角色卡人物相册与现代世界公共相册。 */
+/* 咕机共享素材库：角色卡人物相册与现代世界公共相册。 */
 export function createAlbumModule(api){
  const el=(tag,cls='',value='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(value)n.textContent=value;return n;};
  const state={level:'root',owner:'',folder:'',mode:'files',busy:false,message:'',editing:'',selectedFiles:[],fileErrors:new Map(),fileChecks:new Map(),imageCache:new Map(),pending:null,navReset:false,dialog:null,warningShown:false};
@@ -69,7 +69,7 @@ export function createAlbumModule(api){
     folder:!state.owner||world()?defaultFolders[0]:'public',title:'示例照片名称',description:'具体可见内容',usage:''}]
   };
   const text=JSON.stringify(template,null,2),url=URL.createObjectURL(new Blob([text],{type:'application/json;charset=utf-8'}));
-  const a=el('a');a.href=url;a.download='咕叽咕机相册导入模板.json';document.body.append(a);a.click();a.remove();
+  const a=el('a');a.href=url;a.download='咕机相册导入模板.json';document.body.append(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);hint('模板已导出');
  }
  async function extractZipFiles(file){
@@ -184,7 +184,7 @@ export function createAlbumModule(api){
   };
   const actions=el('div','lp-album-dialog-actions'),finish=label=>actions.append(button('dialogApply',label));
   if(data.type==='warning'){
-   note(warningText);note('每次重新打开咕叽咕机后，首次进入图片导入页面时显示一次。');
+   note(warningText);note('每次重新打开咕机后，首次进入图片导入页面时显示一次。');
    actions.append(button('dialogClose','取消'));finish('我已知晓，继续导入');
   }else if(data.type==='options'){
    note('相册素材只在情境相关时调用；不同子相册的使用范围如下：');

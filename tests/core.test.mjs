@@ -257,8 +257,8 @@ test('wand entry registers exactly once and opens the shared phone UI', () => {
     assert.equal(runtime.registerWand(), true);
     assert.equal(menu.children.length, 1);
     const button = menu.children[0].children[0];
-    assert.equal(button['aria-label'], '打开咕叽咕机');
-    assert.equal(button.children[1].textContent, '咕叽咕机');
+    assert.equal(button['aria-label'], '打开咕机');
+    assert.equal(button.children[1].textContent, '咕机');
     button.listeners.click();
     assert.equal(opens, 1);
 });

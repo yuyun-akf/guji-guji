@@ -27,7 +27,7 @@ test('Gujiliao tabs, menus, custom name and Moments editor are wired',()=>{
  assert.match(code,/data-lp="myNameEdit"/);
  assert.match(code,/nodes\.myNameEdit\.addEventListener/);
  assert.match(code,/function phoneUserDisplayName/);
- assert.match(code,/phoneUserNames=/);
+ assert.match(code,/editPhoneAccount\(ctx,'user',\{name:/);
  assert.match(code,/lp-me-persona-full/);
  assert.match(code,/momentHistoryEditingId/);
  assert.match(code,/data-moment-edit-field="text"/);

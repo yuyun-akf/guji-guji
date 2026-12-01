@@ -8,7 +8,7 @@ const sharedSource=index.slice(
  index.indexOf('function phoneSelectionKey('),index.indexOf('function savedPhoneSelections(')
 );
 const roleFactory=new Function('selectedCharacter','getCharacterName','SETTINGS_KEY','DATA_KEY','recordError',
- sharedSource+'return {phoneSelectionKey,qunxingAccountCardKey,sharedQunxingAccounts,saveSharedQunxingAccounts,ensureSharedQunxingAccounts,explicitAccountFollowers};');
+ sharedSource+'return {phoneSelectionKey,qunxingAccountCardKey,sharedQunxingAccounts,commitSharedQunxingProfiles,readPhoneAccounts,phoneAccountScope,explicitAccountFollowers};');
 const ROLE_KEY='test-phone-config';
 const role=roleFactory(c=>c.characters?.[c.characterId],c=>c.name,ROLE_KEY,'db',()=>{});
 const make=new Function('document','structuredClone',
@@ -17,7 +17,7 @@ const make=new Function('document','structuredClone',
  '\nreturn createWeiboModule;');
 const copy=x=>JSON.parse(JSON.stringify(x));
 function setup({shared={},character=0,chat='story-a',legacyAccounts=[],phoneGenerate=null}={}){
- const characters=[{name:'林知远',avatar:'star-a.png'},{name:'另一个角色',avatar:'star-b.png'}];
+ const characters=[{name:'示例角色',avatar:'star-a.png'},{name:'另一个角色',avatar:'star-b.png'}];
  const c={characterId:character,chatId:chat,characters,
   extensionSettings:{[ROLE_KEY]:shared},saveSettingsDebounced(){this.saves=(this.saves||0)+1;},
   chatMetadata:{db:{version:1,storyTime:'2026-11-15T12:00',contacts:[],messages:[],
@@ -31,8 +31,9 @@ function setup({shared={},character=0,chat='story-a',legacyAccounts=[],phoneGene
   currentPersona:()=>({name:'user'}),stripModelReasoning:x=>x,
   storyContext:()=>'',recordActivity:()=>{},recordError:()=>{},
   readSharedAccounts:()=>role.sharedQunxingAccounts(c),
-  saveSharedAccounts:(accounts,ctx)=>role.saveSharedQunxingAccounts(accounts,ctx),
-  ensureSharedAccounts:()=>role.ensureSharedQunxingAccounts(c),
+  commitSharedProfiles:role.commitSharedQunxingProfiles,accountScope:role.phoneAccountScope,
+  readSharedProfile:()=>role.readPhoneAccounts(c).profile,
+  ensureSharedAccounts:()=>role.readPhoneAccounts(c),
   phoneGenerate:async(_ctx,options)=>{
    calls++;
    if(phoneGenerate)return phoneGenerate(options,calls);
@@ -64,8 +65,9 @@ function secondStory(first,id='story-b'){
   writeData:async(ctx,value)=>{const v={...value};delete v.__contactId;ctx.chatMetadata.db=v;},
   selectedCharacter:ctx=>ctx.characters[ctx.characterId],currentPersona:()=>({name:'user'}),
   readSharedAccounts:()=>role.sharedQunxingAccounts(c),
-  saveSharedAccounts:(accounts,ctx)=>role.saveSharedQunxingAccounts(accounts,ctx),
-  ensureSharedAccounts:()=>role.ensureSharedQunxingAccounts(c),
+  commitSharedProfiles:role.commitSharedQunxingProfiles,accountScope:role.phoneAccountScope,
+  readSharedProfile:()=>role.readPhoneAccounts(c).profile,
+  ensureSharedAccounts:()=>role.readPhoneAccounts(c),
   stripModelReasoning:x=>x,recordActivity:()=>{},recordError:()=>{},
   phoneGenerate:async()=>{throw Error('must not generate unless requested');}
  });
@@ -75,7 +77,7 @@ test('manual NPC and char account directory persists across two chats of the sam
  const h=setup();
  h.app.open();
  await h.app.mutate(q=>{q.accounts.push({
-  id:'acc-sample-actor',name:'林知远',kind:'角色',bio:'演员',
+  id:'acc-sample-actor',name:'示例角色',kind:'角色',bio:'演员',
   handle:'@sample_account',followers:32000000,source:'manual',publicFigure:true
  });});
  assert.equal(role.sharedQunxingAccounts(h.c).length,1);
@@ -89,7 +91,7 @@ test('manual NPC and char account directory persists across two chats of the sam
 });
 test('unrelated character card never sees the saved directory of another card',async()=>{
  const h=setup();await h.app.mutate(q=>{q.accounts.push({
-  id:'a',name:'林知远',kind:'角色',source:'manual',followers:8000000
+  id:'a',name:'示例角色',kind:'角色',source:'manual',followers:8000000
  });});
  h.c.characterId=1;
  h.c.chatMetadata={db:{version:1,messages:[],qunxing:{accounts:[],posts:[]}}};
@@ -174,14 +176,14 @@ test('follower counts are read only from explicit numbers, with Chinese large-nu
  assert.match(script,/followerField\(row,label,'candidate-'/);
 });
 
-test('same default avatar is not sufficient to merge unrelated character account directories',()=>{
+test('same default avatar is not sufficient to merge unrelated character account directories',async()=>{
  const shared={};
  const ctx={extensionSettings:{[ROLE_KEY]:shared},saveSettingsDebounced(){},
   characterId:0,characters:[{name:'甲',avatar:'none'},{name:'乙',avatar:'none'}],
   chatMetadata:{db:{version:1,messages:[],qunxing:{accounts:[]}}}};
  assert.notEqual(role.qunxingAccountCardKey(ctx),
   role.qunxingAccountCardKey({...ctx,characterId:1}));
- role.saveSharedQunxingAccounts([{id:'one',name:'甲',source:'manual'}],ctx);
+ await role.commitSharedQunxingProfiles(ctx,{accounts:[{id:'one',name:'甲',source:'manual'}]},async()=>{});
  assert.equal(role.sharedQunxingAccounts(ctx).length,1);
  assert.equal(role.sharedQunxingAccounts({...ctx,characterId:1}),null);
 });
@@ -221,7 +223,7 @@ test('scanner picks explicitly configured main-character follower count from cha
  assert.ok(start>=0&&end>start);
  const scan=new Function('context','selectedCharacter','scanNpcSources','getCharacterName',
   'explicitAccountFollowers',index.slice(start,end)+'return scanQunxingAccounts;')(
-  ()=>({characterId:0}),()=>({name:'林知远',data:{
+  ()=>({characterId:0}),()=>({name:'示例角色',data:{
    description:'演员，微博粉丝数量：3500万',
    personality:'会开玩笑，跟好友相处时嘴欠',
    scenario:'目前在剧组拍戏'
@@ -231,7 +233,7 @@ test('scanner picks explicitly configured main-character follower count from cha
  );
  const result=await scan();
  assert.equal(result.candidates.length,1);
- assert.equal(result.candidates[0].name,'林知远');
+ assert.equal(result.candidates[0].name,'示例角色');
  assert.equal(result.candidates[0].followers,35000000);
  assert.match(result.candidates[0].reference,/3500万/);
 });
@@ -242,9 +244,9 @@ test('same-name linked worldbook details fill an explicit follower count missing
  const scan=new Function('context','selectedCharacter','scanNpcSources','getCharacterName',
   'explicitAccountFollowers',index.slice(begin,end)+'return scanQunxingAccounts;')(
   ()=>({characterId:0}),
-  ()=>({name:'林知远',data:{description:'职业为演员，其他设定另见世界书'}}),
+  ()=>({name:'示例角色',data:{description:'职业为演员，其他设定另见世界书'}}),
   async()=>({candidates:[
-   {name:'林知远',description:'微博粉丝数量：2400万；近期分享多套插画教程'},
+   {name:'示例角色',description:'微博粉丝数量：2400万；近期分享多套插画教程'},
    {name:'编剧',description:'剧组编剧'}
   ],scanned:2,worlds:1}),
   ch=>ch.name,role.explicitAccountFollowers);

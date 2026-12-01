@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const main = readFileSync(new URL('../index.js', import.meta.url), 'utf8').replaceAll('export function ', 'function ');
 const boot = readFileSync(new URL('../bootstrap.js', import.meta.url), 'utf8')
     .replaceAll('export function ', 'function ')
-    .replace("import('./index.js?v=0.36.3')", 'mockImport()');
+    .replace(/import\('\.\/index\.js\?v=[^']+'\)/, 'mockImport()');
 
 function dom() {
     const observers = new Set();
@@ -289,7 +289,7 @@ test('private chat queues multiple user sends and generates once on demand, with
     vm.createContext(runtime);
     vm.runInContext(main + `
         mounted=true;
-        nodes={send:{},generate:{},input:{value:''},time:{},diagnosticState:{},morePanel:{hidden:false},
+        nodes={send:{},input:{value:''},time:{},diagnosticState:{},morePanel:{hidden:false},
             emojiPanel:{hidden:false},quotedPreview:{hidden:true},quotedText:{}};
         context=()=>ctx;
         selectedCharacter=()=>ctx.characters[0];
@@ -319,8 +319,8 @@ test('private chat queues multiple user sends and generates once on demand, with
     `,runtime);
 
     const shell=runtime.phone.controls();
-    assert.match(main,/data-lp="send" aria-label="发送消息，不调用模型"/);
-    assert.match(main,/data-lp="generate" aria-label="生成角色回复，调用一次 API"/);
+    assert.equal((main.match(/data-lp="send"/g)||[]).length,1);
+    assert.doesNotMatch(main,/data-lp="generate"/);
     await runtime.phone.sendUserMessage('第一句');
     assert.equal(saved.data.messages.length,1);
     assert.equal(calls.length,0,'sending text does not invoke a paid model');
@@ -329,15 +329,15 @@ test('private chat queues multiple user sends and generates once on demand, with
     assert.equal(saved.data.messages.length,2);
     assert.equal(saved.data.messages[1].replyQuote,'第一句','quote remains on the second send');
     assert.equal(calls.length,0);
-    assert.equal(shell.generate.disabled,false,'pending user messages enable generation');
+    assert.equal(shell.send.disabled,false,'pending user messages enable generation');
     await runtime.phone.generateReply();
     assert.equal(calls.length,1,'only generation performs a model call');
     assert.equal(saved.data.messages.length,2,'model failure must preserve pending sends');
-    assert.equal(shell.generate.disabled,false,'failure permits safe retry');
+    assert.equal(shell.send.disabled,false,'failure permits safe retry');
     await runtime.phone.generateReply();
     assert.equal(calls.length,2);
     assert.equal(saved.data.messages.length,3);
     assert.deepEqual(Array.from(calls.at(-1),m=>m.role),['user','user']);
     assert.deepEqual(Array.from(saved.data.messages,m=>m.from),['user','user','character']);
-    assert.equal(shell.generate.disabled,true,'successful reply closes the pending batch');
+    assert.equal(shell.send.disabled,true,'successful reply closes the pending batch');
 });

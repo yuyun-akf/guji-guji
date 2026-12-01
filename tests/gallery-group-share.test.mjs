@@ -61,7 +61,8 @@ test('a forwarded Qunxing post is an independent text and picture snapshot',()=>
 test('private photo and sticker tags can be recognized only by allowed catalogue IDs',()=>{
  const start=code.indexOf('function parseMessageStickers('),end=code.indexOf('function visiblePhoneMessageText(',start);
  assert.ok(start>=0&&end>start);
- const parse=new Function('splitPhoneReply',code.slice(start,end)+'return parseStickerReply;')(
+ const split=code.slice(code.indexOf('function splitVirtualPhotos('),code.indexOf('const CHAT_FILE_LIMIT='));
+ const parse=new Function('splitPhoneReply',split+code.slice(start,end)+'return parseStickerReply;')(
   text=>String(text).trim()?[String(text).trim()]:[]);
  const sticker={id:'s-cat',label:'猫咪开心',image:'data:image/png;base64,AAAA'};
  const photo={id:'p-char',title:'服装照',image:'data:image/jpeg;base64,BBBB'};

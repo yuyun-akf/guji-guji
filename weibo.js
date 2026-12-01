@@ -6,7 +6,7 @@ export function createWeiboModule(api) {
  const scrollViews=new Map();let renderedView='',renderedScope='';
  const context=()=>api.context(), nodes=()=>api.getNodes(), root=()=>api.readRootData(context());
  const uid=(prefix='qx')=>prefix+Date.now().toString(36)+Math.random().toString(36).slice(2,8);
- const scope=()=>[context()?.characterId,context()?.chatId,context()?.groupId].join(':');
+ const scope=()=>{const c=context();return JSON.stringify([c?.characterId,c?.chatId,c?.groupId,api.accountScope?.(c)]);};
  const el=(tag,cls='',value='')=>{const x=document.createElement(tag);if(cls)x.className=cls;if(value)x.textContent=value;return x;};
  const defaults={autoEnabled:false,autoEveryMinutes:180,nearbyHint:''};
  const clean=(s,n=100)=>String(s||'').trim().slice(0,n);
@@ -154,10 +154,12 @@ export function createWeiboModule(api) {
   // Random followed users remain local to each story chat.
   const ownAccounts=Array.isArray(q.accounts)?q.accounts:[];
   const shared=api.readSharedAccounts?.();
-  const accounts=Array.isArray(shared)
-   ?[...ownAccounts.filter(a=>a?.source!=='manual'),...shared]
+  const scoped=Boolean(api.accountScope);
+  const accounts=Array.isArray(shared)||scoped
+   ?[...ownAccounts.filter(a=>a?.source!=='manual'),...(shared||[])]
    :ownAccounts;
-  return {profile:{nickname:api.currentPersona(context())?.name||context()?.name1||'我',handle:'',bio:'',avatar:'',followers:0,...q.profile},
+  const profile=api.readSharedProfile?api.readSharedProfile():q.profile;
+  return {...q,profile:{nickname:api.currentPersona(context())?.name||context()?.name1||'我',handle:'',bio:'',avatar:'',followers:0,...profile},
    accounts,generated:q.generated&&typeof q.generated==='object'?q.generated:{},
    following:Array.isArray(q.following)?q.following:[],
    posts:Array.isArray(q.posts)?q.posts:[],topicDetails:q.topicDetails&&typeof q.topicDetails==='object'?q.topicDetails:{},
@@ -165,17 +167,27 @@ export function createWeiboModule(api) {
    settings:{...defaults,...q.settings},lastAutoStoryMinute:Number(q.lastAutoStoryMinute)||0};
  };
  async function mutate(change){
-  const c=context(),metadata=c?.chatMetadata;
+  const c=context(),metadata=c?.chatMetadata,session=scope();
   const task=writes.then(async()=>{
-   if(context()?.chatMetadata!==metadata)throw Error('故事存档已切换，已取消旧存档写入');
+   if(context()?.chatMetadata!==metadata||scope()!==session)throw Error('故事存档已切换，已取消旧存档写入');
    const r=structuredClone(api.readRootData(c)),q=data();
-   const oldManual=q.accounts.filter(a=>a?.source==='manual');
+   const oldManual=q.accounts.filter(a=>a?.source==='manual'),oldProfile=q.profile;
+   const legacy=r.qunxing||{};
    const result=change(q,r);
-   r.qunxing=q;
-   await api.writeData(c,{...r,__contactId:'primary'});
    const newManual=q.accounts.filter(a=>a?.source==='manual');
-   if(JSON.stringify(oldManual)!==JSON.stringify(newManual))
-    await api.saveSharedAccounts?.(newManual,c);
+   const changes={};
+   if(JSON.stringify(oldManual)!==JSON.stringify(newManual))changes.accounts=newManual;
+   if(JSON.stringify(oldProfile)!==JSON.stringify(q.profile))changes.profile=q.profile;
+   // Leave legacy snapshots intact. Story changes only persist their own data.
+   const legacyManual=Array.isArray(legacy.accounts)?legacy.accounts.filter(a=>a?.source==='manual'):[];
+   r.qunxing=api.accountScope?{...q,profile:legacy.profile,
+    accounts:[...q.accounts.filter(a=>a?.source!=='manual'),...legacyManual]}:q;
+   if(api.commitSharedProfiles&&Object.keys(changes).length){
+    await api.commitSharedProfiles(c,changes,()=>api.writeData(c,{...r,__contactId:'primary'}));
+   }else{
+    await api.writeData(c,{...r,__contactId:'primary'});
+    if(changes.accounts)await api.saveSharedAccounts?.(changes.accounts,c);
+   }
    return result;
   });
   writes=task.catch(()=>{});
@@ -193,9 +205,7 @@ export function createWeiboModule(api) {
  function reset(){
   const next=scope();if(next===state.scope)return;
   closeHotConfirmation?.(false);
-  // Migrate existing manual accounts from the current chat once per character.
-  // An explicitly saved empty role directory means previously deleted accounts
-  // must not be resurrected by an older story chat.
+  // Seed the selected card and persona from the legacy story, when available.
   api.ensureSharedAccounts?.();
   state.scope=next;state.tab='home';state.detail='';state.topic=null;state.profileAccount='';state.adminHistoryAccount='';state.historyEditingId='';state.historyFormOpen=false;state.historyGenerating=false;state.historyStatus='';state.historyInstructions='';state.historyCount='3';state.composePhoto='';state.searchQuery='';state.sharingId='';state.subview='';
   state.candidates=[];state.scanCacheSignature='';state.scanMessage='';state.scanLoading=false;

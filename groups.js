@@ -1,14 +1,16 @@
 /* 咕叽聊群聊：群消息仅属于当前剧情存档，所有发言独立归属成员。 */
 export function createGroupsModule(api){
  const el=(tag,cls='',text='')=>{const n=document.createElement(tag);if(cls)n.className=cls;if(text)n.textContent=text;return n;};
- const state={active:'',busy:false,status:'',manage:false,avatarDraft:'',fromMessageList:false,quoteId:'',tool:'',draft:''};
- const scrollByGroup=new Map();let lastView='';
+ const state={active:'',busy:false,status:'',manage:false,avatarDraft:'',fromMessageList:false,quoteId:'',tool:'',draft:'',voice:false,sending:false};
+ const scrollByGroup=new Map();let lastView='',lastMetadata,lastAccount,operation=0;
  const host=()=>api.getNodes()?.groupsContent;
  const ctx=()=>api.context();
  const root=()=>api.readRootData(ctx());
  const groups=()=>Array.isArray(root().groupChats)?root().groupChats:[];
  const people=()=>api.galleryPeople().filter(p=>p.id!=='user'&&api.isPhoneFriend(p.id));
  const scope=()=>ctx()?.chatMetadata;
+ const accountScope=()=>api.phoneAccountScope?.(ctx());
+ const virtualParts=(text,extra={})=>api.splitVirtualPhotos?.(text,extra)||[{text,...extra}];
  const uid=()=> 'grp-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
  const button=(label,action,id='')=>{const b=el('button','lp-group-button',label);b.type='button';b.dataset.groupAction=action;if(id)b.dataset.groupId=id;return b;};
  const who=id=>id==='user'?(api.userPhoneName?.()||'我'):api.galleryPeople().find(x=>x.id===id)?.name||'已退出成员';
@@ -90,7 +92,7 @@ export function createGroupsModule(api){
    const feed=el('div','lp-group-messages lp-group-chat-feed'),messageMap=new Map((group.messages||[]).map(m=>[m.id,m]));
    const stickerCatalog=(group.messages||[]).some(message=>message.from!=='user'&&/表情包|\[\[sticker/i.test(message.text))
     ?api.stickerLibrary?.()||[]:[];
-   for(const saved of group.messages||[]){
+   for(const [index,saved] of (group.messages||[]).entries()){
     if(saved.recalledAt){feed.append(el('div','lp-recall-notice',recallText(saved)));continue;}
     const msg=saved.from!=='user'?(api.renderLegacyPhoneSticker?.(saved,stickerCatalog)||saved):saved;
     const mine=msg.from==='user';
@@ -103,7 +105,8 @@ export function createGroupsModule(api){
     const bubble=el('div','lp-bubble lp-group-bubble'+(msg.sticker&&!quote?' lp-sticker-only':''));
     if(quote)bubble.append(el('div','lp-inline-quote',quote.slice(0,180)));
     const text=api.visiblePhoneMessageText?.(msg)??(msg.sticker?'':msg.text);
-    if(msg.voice)bubble.append(api.renderVoiceMessage(text));
+    if(msg.voice)bubble.append(api.renderVoiceMessage({...msg,text},msg.from,{groupId:group.id,auto:index>=group.messages.length-6}));
+    else if(msg.virtualPhoto||msg.attachment){const media=api.renderChatMedia?.(msg);if(media)bubble.append(media);}
     else if(text)bubble.append(el('span','lp-group-message-text',text));
     if(msg.sharePost){
      const quote=el('div','lp-group-share');quote.append(el('strong','',msg.sharePost.author||'群星'),el('p','',msg.sharePost.text||''));
@@ -118,6 +121,14 @@ export function createGroupsModule(api){
     const actions=el('div','lp-group-message-actions');
     const quoteButton=button('引用','quote',msg.id);quoteButton.classList.add('lp-group-quote-action');actions.append(quoteButton);
     if(api.canRecallMessage?.(msg,'user'))actions.append(button('撤回','recall',msg.id));
+    const favorite=button('收藏','favorite',msg.id);favorite.hidden=true;actions.append(favorite);
+    bubble.tabIndex=0;
+    api.attachMessageHold?.(bubble,msg.id,()=>{
+     for(const item of feed.querySelectorAll('[data-group-action="favorite"]'))item.hidden=item!==favorite;
+    });
+    bubble.addEventListener('keydown',event=>{
+     if(event.key==='ContextMenu'||event.key==='F10'&&event.shiftKey){event.preventDefault();favorite.hidden=false;favorite.focus();}
+    });
     body.append(actions);
     row.append(face,body);feed.append(row);
    }
@@ -130,12 +141,25 @@ export function createGroupsModule(api){
    const controls=el('div','lp-group-composer-controls');
    const emoji=button('☺','emoji');emoji.classList.add('lp-tool-btn','lp-group-tool-btn');
    const input=el('textarea');input.rows=1;input.maxLength=1000;input.dataset.groupInput='message';
-   input.placeholder='发送消息';input.value=state.draft;
-   input.addEventListener('input',()=>{state.draft=input.value;});
+   input.placeholder=state.voice?'输入要说的话':'发送消息';input.value=state.draft;
+   input.disabled=state.sending||state.busy;input.setAttribute('aria-label','群聊消息内容');
    const more=button('＋','more');more.classList.add('lp-tool-btn','lp-group-tool-btn');
-   const actions=el('div','lp-group-send-actions');
-   actions.append(button('发送','send'),button(state.busy?'正在生成…':'生成','generate'));
-   controls.append(emoji,input,more,actions);compose.append(controls);
+   const voice=button(state.voice?'文字':'语音','voice');
+   voice.classList.add('lp-tool-btn','lp-voice-toggle');voice.setAttribute('aria-pressed',String(state.voice));
+   voice.setAttribute('aria-label','切换语音输入');
+   const submit=button('','submit');submit.classList.add('lp-group-submit');
+   const updateCompose=()=>{
+    const label=state.busy?'生成中…':state.sending?'发送中…':state.draft.trim()?'发送':'生成';
+    submit.textContent=label;submit.disabled=state.busy||state.sending;
+   };
+   updateCompose();
+   input.addEventListener('input',()=>{state.draft=input.value;updateCompose();});
+   input.addEventListener('keydown',event=>{
+    if(event.key==='Enter'&&!event.shiftKey&&!event.isComposing&&input.value.trim()){
+     event.preventDefault();submit.click();
+    }
+   });
+   controls.append(emoji,voice,input,more,submit);compose.append(controls);
    if(state.tool==='emoji'){
     const picker=el('div','lp-group-emoji-panel lp-emoji-panel');
     for(const sticker of (api.stickerLibrary?.()||[])){
@@ -150,7 +174,8 @@ export function createGroupsModule(api){
     const tools=el('div','lp-group-tools-menu');
     const picker=el('label','lp-group-choose-photo','＋ 发送图片');
     const file=el('input');file.type='file';file.accept='image/png,image/jpeg,image/webp,image/gif';
-    file.dataset.groupPhoto='true';picker.append(file);tools.append(picker);compose.append(tools);
+    file.dataset.groupPhoto='true';picker.append(file);
+    tools.append(picker,button('收藏','favorites'),button('文件','files'));compose.append(tools);
    }
    target.append(compose);
    feed.scrollTop=feed.scrollHeight;
@@ -191,26 +216,43 @@ export function createGroupsModule(api){
   });
   state.active=groupId;state.manage=false;render();
  }
- async function sendGroupMessage(groupId,text,extra={}){
-  if(!groupId||!text)return;
-  await mutate(all=>{
-   const g=all.find(item=>item.id===groupId);if(!g)throw Error('群聊不存在');
-   g.messages||=[];
-   const target=g.messages.find(m=>m.id===state.quoteId&&!m.recalledAt);
-   g.messages.push({id:uid(),from:'user',text:text.slice(0,1000),...extra,
-    ...(target?{replyTo:target.id,replyQuote:quoteLabel(target).slice(0,180)}:{}),
-    storyTime:root().storyTime||'',createdAt:new Date().toISOString()});
-   g.messages=g.messages.slice(-180);
-  });
-  if(state.active===groupId){state.quoteId='';state.draft='';state.tool='';render();}
+ async function sendGroupMessage(groupId,text,extra={},{preserveDraft=false}={}){
+  const content=String(text||'').trim();
+  if(!groupId||!content)return;
+  if(state.sending)throw Error('正在保存群消息');
+  const meta=scope(),persona=accountScope();
+  const parts=extra.sticker?[{text:content,...extra}]:virtualParts(content,extra);
+  state.sending=true;
+  try {
+   await mutate(all=>{
+    const g=all.find(item=>item.id===groupId);if(!g)throw Error('群聊不存在');
+    g.messages||=[];
+    const target=!preserveDraft&&g.messages.find(m=>m.id===state.quoteId&&!m.recalledAt);
+    for(const [index,part] of parts.entries()){
+     g.messages.push({...part,id:uid(),from:'user',text:part.text.slice(0,1000),
+      ...(index===0&&target?{replyTo:target.id,replyQuote:quoteLabel(target).slice(0,180)}:{}),
+      storyTime:root().storyTime||'',createdAt:new Date().toISOString()});
+    }
+    g.messages=g.messages.slice(-180);
+   });
+   if(scope()===meta&&accountScope()===persona&&state.active===groupId&&!preserveDraft){
+    state.quoteId='';state.draft='';state.tool='';
+   }
+  }finally {
+   state.sending=false;
+   if(scope()===meta&&accountScope()===persona&&state.active===groupId)render();
+  }
  }
  async function send(){
   const input=host()?.querySelector('[data-group-input="message"]');
-  await sendGroupMessage(state.active,input?.value?.trim());
+  const text=String(input?.value??state.draft).trim();
+  if(!text)return;
+  try{await sendGroupMessage(state.active,text,state.voice?{voice:true}:{});}
+  catch(error){status('发送失败：'+String(error.message||error),true);}
  }
  async function generate(){
   const group=groups().find(g=>g.id===state.active);if(!group||state.busy)return;
-  const meta=scope();state.busy=true;state.status='正在生成群聊回复';render();
+  const meta=scope(),persona=accountScope(),job=++operation;state.busy=true;state.status='正在生成群聊回复';render();
   try{
    const roster=group.members.filter(id=>api.isPhoneFriend(id)).map(id=>{
     const char=api.contactCharacter(ctx(),id);
@@ -219,6 +261,7 @@ export function createGroupsModule(api){
      photos:(api.galleryPhotosForMember?.(id)||[]).slice(0,8).map(p=>({id:p.id,description:p.description||p.title||'照片'}))};
    });
    if(!roster.length)throw Error('群聊中没有可回复的好友');
+   const memory=api.phoneMemoryText?.(root(),'group:'+group.id,3600);
    const history=(group.messages||[]).slice(-30).map(m=>m.recalledAt?{speaker:m.from,text:'[撤回了一条消息]'}
     :{id:m.id,speaker:m.from,text:quoteText(m).slice(0,800),replyTo:m.replyTo||'',
       sharePost:m.sharePost?{author:m.sharePost.author,text:m.sharePost.text}:undefined});
@@ -228,11 +271,11 @@ export function createGroupsModule(api){
     '仅返回 JSON 对象，messages 数组最多8条。普通消息格式为 {"speaker":"成员ID","text":"消息"}。语音在同一格式增加 "type":"voice"，text 写语音原文。',
     '仅在贴合语境时添加 "replyTo"，可引用用户、其他成员或自己已发的消息。值为给出的群历史消息 ID，或本轮 messages 数组中较早项的从零开始的整数索引。',
     '撤回自己的普通消息用 {"speaker":"成员ID","type":"recall","messageId":"历史消息ID或本轮较早项的索引"}。',
-    '照片用 [[photo:照片ID]]，只能使用发言者获准用于本群的照片。speaker 必须为已提供的角色成员 ID。',
+    '虚拟照片写成 ［照片描述］，每一对全角括号形成独立照片。相册照片用 [[photo:照片ID]]，只能使用发言者获准用于本群的照片。speaker 必须为已提供的角色成员 ID。',
     api.stickerPrompt?.(api.chooseStickerCandidates?.(catalog,{messages:history})||[]),
    ].filter(Boolean).join('\n');
-   const raw=await api.phoneGenerate(ctx(),{task:'chat',systemPrompt:sys,prompt:[{role:'user',content:JSON.stringify({storyTime:root().storyTime,members:roster,history})}]},api.readRootData(ctx()));
-   if(scope()!==meta||!groups().some(g=>g.id===group.id))return;
+   const raw=await api.phoneGenerate(ctx(),{task:'chat',systemPrompt:sys,prompt:[{role:'user',content:JSON.stringify({storyTime:root().storyTime,members:roster,history,...(memory?{memory}:{})})}]},api.readRootData(ctx()));
+   if(job!==operation||scope()!==meta||accountScope()!==persona||!groups().some(g=>g.id===group.id))return;
    const rawJson=String(api.stripModelReasoning?.(raw)||raw).match(/\{[\s\S]*\}/);
    if(!rawJson)throw Error('群聊回复不是合法 JSON');
    const parsed=JSON.parse(rawJson[0]);
@@ -260,25 +303,40 @@ export function createGroupsModule(api){
       if(photo&&images.length<9)images.push(photo.image);
       return '';
      }).trim();
-     const content=api.parseMessageStickers?.(text,catalog)||{text};
-     if(!content.text&&!images.length)continue;
      const parent=resolve(message.replyTo);
-     const saved={id:uid(),from:message.speaker,...content,text:(content.text||'[图片]').slice(0,1000),
-      ...(parent?{replyTo:parent.id,replyQuote:quoteLabel(parent).slice(0,180)}:{}),
-      ...(images.length?{images}:{}),...(message.type==='voice'&&content.text&&!content.sticker?{voice:true}:{}),
-      storyTime:root().storyTime||'',createdAt:new Date().toISOString()};
-     g.messages.push(saved);newBatch[position]=saved.id;
+     const parts=virtualParts(text,images.length?{images}:{});
+     if(!parts.length&&images.length)parts.push({text:'[图片]',images});
+     for(const part of parts){
+      const content=part.virtualPhoto?part:{...part,...(api.parseMessageStickers?.(part.text,catalog)||{})};
+      if(!content.text&&!content.images?.length&&!content.image)continue;
+      const first=!newBatch[position];
+      const saved={...content,id:uid(),from:message.speaker,text:(content.text||'[图片]').slice(0,1000),
+       ...(first&&parent?{replyTo:parent.id,replyQuote:quoteLabel(parent).slice(0,180)}:{}),
+       ...(message.type==='voice'&&content.text&&!content.sticker&&!content.virtualPhoto?{voice:true}:{}),
+       storyTime:root().storyTime||'',createdAt:new Date().toISOString()};
+      g.messages.push(saved);if(first)newBatch[position]=saved.id;
+     }
     }
     g.messages=g.messages.slice(-180);
    });
-  }catch(error){if(scope()===meta)api.notifyInteraction?.('生成失败：'+String(error.message||error),'error');}
-  finally{state.busy=false;if(scope()===meta)render();}
+  }catch(error){if(scope()===meta&&accountScope()===persona)api.notifyInteraction?.('生成失败：'+String(error.message||error),'error');}
+  finally{if(job===operation){state.busy=false;if(scope()===meta&&accountScope()===persona)render();}}
  }
  async function handleClick(e){
-  const button=e.target.closest('button[data-group-action]');if(!button||state.busy)return false;
+  const button=e.target.closest('button[data-group-action]');if(!button||state.busy||state.sending)return false;
   const act=button.dataset.groupAction,id=button.dataset.groupId;
   if(act==='emoji'||act==='more'){
    state.tool=state.tool===act?'':act;render();
+  }
+  else if(act==='voice'){
+   state.voice=!state.voice;render();host()?.querySelector('[data-group-input="message"]')?.focus();
+  }
+  else if(act==='favorites'||act==='files'){
+   state.tool='';api.openChatLibrary?.(act,state.active);
+  }
+  else if(act==='favorite'){
+   const group=groups().find(item=>item.id===state.active);
+   await api.saveChatFavorite?.('group',state.active,group?.messages?.find(message=>message.id===id));
   }
   else if(act==='sticker'){
    const sticker=(api.stickerLibrary?.()||[]).find(item=>item.id===id);
@@ -334,7 +392,7 @@ export function createGroupsModule(api){
    state.active='';state.manage=false;groupHeader('群聊');render();
   }
   else if(act==='view-share'){const group=groups().find(g=>g.id===state.active),msg=group?.messages?.find(m=>m.id===id);if(msg?.sharePost)api.openSharedPost?.(msg.sharePost,'groups');}
-  else if(act==='open'){state.active=id;state.manage=false;state.status='';state.tool='';state.draft='';render();}
+  else if(act==='open'){state.active=id;state.manage=false;state.status='';state.tool='';state.draft='';state.voice=false;state.quoteId='';render();}
   else if(act==='back'){state.active='';state.manage=false;state.avatarDraft='';state.status='';render();}
   else if(act==='create'){
    const name=host()?.querySelector('[data-group-input="name"]')?.value?.trim()||'新的群聊';
@@ -342,27 +400,23 @@ export function createGroupsModule(api){
    if(members.length<2){status('请至少选择两名好友',true);return true;}
    try{let id=uid();await mutate(all=>all.push({id,name,members,messages:[],createdAt:new Date().toISOString()}));state.active=id;state.status='';render();}
    catch(err){status('创建群聊失败：'+String(err.message||err),true);}
-  }else if(act==='send')await send();
-  else if(act==='generate')await generate();
+  }else if(act==='submit'){
+   if(state.draft.trim())await send();
+   else await generate();
+  }else if(act==='generate')await generate();
   else return false;
   return true;
  }
  async function handleFile(event){
   const input=event.target.closest('input[data-group-avatar],input[data-group-photo]');
   if(!input)return false;
-  const file=input.files?.[0],photo=input.hasAttribute('data-group-photo');
+  const file=input.files?.[0],photo=input.hasAttribute('data-group-photo'),meta=scope(),persona=accountScope(),groupId=state.active;
   input.value='';if(!file)return false;
   try{
    const image=await api.encodeAvatarPhoto(file);
+   if(meta!==scope()||persona!==accountScope()||groupId!==state.active)return true;
    if(photo){
-    if(!state.active)return true;
-    await mutate(all=>{
-     const g=all.find(p=>p.id===state.active);if(!g)return;
-     g.messages.push({id:uid(),from:'user',text:'[图片]',images:[image],
-      storyTime:root().storyTime||'',createdAt:new Date().toISOString()});
-     g.messages=g.messages.slice(-180);
-    });
-    state.tool='';render();
+    await sendGroupMessage(groupId,'[图片]',{images:[image]});
    }else{
     state.avatarDraft=image;
     const preview=host()?.querySelector('.lp-group-avatar-preview');
@@ -379,10 +433,15 @@ export function createGroupsModule(api){
   return true;
  }
  function open(options={}){
+  const metadata=scope(),account=accountScope();
+  if(metadata!==lastMetadata||account!==lastAccount){
+   lastMetadata=metadata;lastAccount=account;operation++;state.busy=false;
+   scrollByGroup.clear();lastView='';
+  }
   const direct=options?.groupId&&groups().some(g=>g.id===options.groupId);
   state.active=direct?options.groupId:'';
   state.fromMessageList=!!(direct&&options.origin==='messages');
-  state.manage=false;state.quoteId='';state.status='';state.tool='';state.draft='';render();
+  state.manage=false;state.quoteId='';state.status='';state.tool='';state.draft='';state.voice=false;render();
  }
  function openMenu(){if(!state.active)return;state.manage=true;state.status='';render();}
  function back(){
@@ -391,5 +450,5 @@ export function createGroupsModule(api){
   if(state.fromMessageList){state.active='';state.fromMessageList=false;return false;}
   state.active='';render();return true;
  }
- return {open,openMenu,back,render,handleClick,handleFile,shareToGroup};
+ return {open,openMenu,back,render,handleClick,handleFile,shareToGroup,sendGroupMessage};
 }

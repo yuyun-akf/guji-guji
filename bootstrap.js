@@ -4,7 +4,7 @@
  */
 const DIAG_ID = 'gujiguji-bootstrap-diagnostic';
 const ROOT_ID = 'st-little-phone-root';
-const VERSION = '0.38.3';
+const VERSION = '0.39.0';
 const MANIFEST_URL = 'https://raw.githubusercontent.com/yuyun-akf/guji-guji/main/manifest.json';
 
 let mainPromise = null;
@@ -37,7 +37,7 @@ async function checkForUpdate() {
             if (sessionStorage.getItem(noticeKey) === version) return;
             sessionStorage.setItem(noticeKey, version);
         } catch { /* Storage can be disabled in a WebView. */ }
-        globalThis.toastr.info(`咕叽咕机 v${version} 已发布，请到「管理扩展」更新。`);
+        globalThis.toastr.info(`咕机 v${version} 已发布，请到「管理扩展」更新。`);
     } catch { /* Update checking should not interrupt startup. */ }
     finally { if (updateRequest === controller) updateRequest = null; }
 }
@@ -56,7 +56,7 @@ function ensureDiagnostic() {
 
     const box = document.createElement('section');
     box.id = DIAG_ID;
-    box.setAttribute('aria-label', `咕叽咕机 ${VERSION} 启动诊断`);
+    box.setAttribute('aria-label', `咕机 ${VERSION} 启动诊断`);
     box.style.cssText = [
         'position:fixed', 'right:10px', 'bottom:86px', 'z-index:2147483646',
         'max-width:min(300px,92vw)', 'padding:9px 11px', 'border-radius:13px',
@@ -65,7 +65,7 @@ function ensureDiagnostic() {
     ].join(';');
 
     const heading = document.createElement('div');
-    heading.textContent = `咕叽咕机 · 启动检查 ${VERSION}`;
+    heading.textContent = `咕机 · 启动检查 ${VERSION}`;
     heading.style.cssText = 'font-weight:700;margin-bottom:4px;display:inline-block';
     const dismiss = document.createElement('button');
     dismiss.type = 'button';
@@ -103,7 +103,7 @@ function checkInterface() {
     const wand = document.getElementById('gujiguji-wand-entry');
     const launcher = document.getElementById('gujiguji-floating-launcher');
     if (mounted && wand?.querySelector('.gujiguji-wand-button')) {
-        report('B4', '已加入魔法棒菜单：咕叽咕机。悬浮按钮默认关闭。');
+        report('B4', '已加入魔法棒菜单：咕机。悬浮按钮默认关闭。');
         // Successful startup should not leave a floating diagnostic on screen.
         const token = lifecycle;
         setTimeout(() => { if (enabled && token === lifecycle) diagnosticNode?.remove(); }, 1600);
@@ -128,7 +128,7 @@ async function loadMain() {
     const token = lifecycle;
     if (!mainPromise) {
         report('B1', '入口脚本已运行，开始加载主模块');
-        mainPromise = import('./index.js?v=0.38.3').then(module => {
+        mainPromise = import('./index.js?v=0.39.0').then(module => {
             mainModule = module;
             return module;
         }).catch(error => {
