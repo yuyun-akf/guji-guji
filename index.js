@@ -3268,7 +3268,7 @@ function mainlineStructuredEvents(rootData){
         /^(?:shopping|takeout|service)\.(?:paid|refunded)$/.test(evt.type))
         .slice(-8).map(evt=>evt.storyTime+' · '+evt.detail);
     const facts=[...events,...friends,...appEvents].filter(Boolean);
-    return facts.length?'【咕叽咕机已确认的事件】\n'+facts.join('\n')+
+    return facts.length?'【咕机已确认的事件】\n'+facts.join('\n')+
         '\n以上是手机中已经完成的事件，不代表玩家还要重复操作。角色仅知道自己参与或已被告知的部分。':'';
 }
 function mainlineHistory(rootData,ctx=context()) {
@@ -3283,7 +3283,7 @@ function mainlineHistory(rootData,ctx=context()) {
     if(!messages.length)return '';
     const lines=messages.map(message=>`${message.storyTime || '未知时间'} · ${message.name} · ${message.from==='user'?personaName(ctx):'角色'}：${message.text.slice(0,250)}`);
     // Kept short and factual; never inject mobile messages into the actual host chat array.
-    return clipContext('【咕叽咕机手机经历（独立于正文消息）】\n以下仅为玩家选择同步的手机聊天记录。请根据正文时间线与已知关系判断是否适用；不可改写玩家的正文行为，也不能把手机事件当作正文里已经表演过的情节。\n'+lines.join('\n'),4200);
+    return clipContext('【咕机手机经历（独立于正文消息）】\n以下仅为玩家选择同步的手机聊天记录。请根据正文时间线与已知关系判断是否适用；不可改写玩家的正文行为，也不能把手机事件当作正文里已经表演过的情节。\n'+lines.join('\n'),4200);
 }
 
 
@@ -3644,6 +3644,12 @@ function splitPhoneReply(text, data) {
     if (buffer) result.push(buffer.trim());
     return result.filter(Boolean).slice(0,5);
 }
+function splitVirtualPhotos(text) {
+    return String(text||'').split(/(［[^［］\r\n]+］)/u).filter(part=>part.trim()).map(part=>{
+        const match=/^［([^［］\r\n]+)］$/u.exec(part);
+        return match?{text:match[1].trim(),virtualPhoto:true}:{text:part.trim()};
+    });
+}
 function isAutomaticPhotoText(message) {
     const hasPhoto=message.image||(Array.isArray(message.images)&&message.images.some(Boolean));
     return hasPhoto&&!message.photoCaption&&/^\s*(?:\[图片\]|［图片］)(?:\s|$)/.test(message.text||'');
@@ -3652,6 +3658,7 @@ function messageQuoteText(message,hidePhotoDescription=false) {
     if(message.recalledAt)return '原消息已撤回';
     if(message.callState)return '[语音通话]';
     if(message.voice)return '[语音] '+message.text;
+    if(message.virtualPhoto)return '[虚拟照片] '+message.text;
     if(hidePhotoDescription&&isAutomaticPhotoText(message))return '[图片]';
     return String(message.text||(message.sticker||message.stickerImages?.length?'[表情包]':'[图片]'));
 }
@@ -4311,7 +4318,7 @@ function setScreen(screen, options={}) {
     }
     nodes.back.hidden = screen === 'home'||screen==='lock';
     if(nodes.close)nodes.close.hidden=true;
-    const titles = {album:'相册',groups:'群聊',sharePicker:'分享动态',shareViewer:'动态详情',lock:'锁屏',home:'咕叽咕机',weibo:'群星',wallet:'吱付宝',shopping:'购物',takeout:'外卖',chat:'',chatList:'咕叽聊',contacts:'咕叽聊',discover:'咕叽聊',me:'咕叽聊',meProfile:'我的资料',meSettings:'咕叽聊设置',roleFriends:'角色好友列表',momentHistory:'历史朋友圈',momentCompose:'发布朋友圈',chatRecords:'管理聊天记录',contactManage:'管理联系人资料',requests:'新的朋友',profile:'联系人资料',profileRole:'角色设定',addNpc:'添加联系人',discoverNpc:'发现故事人物',chatOptions:'聊天设置',settings:'设置',diagnostics:'运行日志',calendar:'日历',theme:'主题',memory:'往昔',presetPicker:'选择预设条目',worldPicker:'选择世界书条目' };
+    const titles = {album:'相册',groups:'群聊',sharePicker:'分享动态',shareViewer:'动态详情',lock:'锁屏',home:'咕机',weibo:'群星',wallet:'吱付宝',shopping:'购物',takeout:'外卖',chat:'',chatList:'咕叽聊',contacts:'咕叽聊',discover:'咕叽聊',me:'咕叽聊',meProfile:'我的资料',meSettings:'咕叽聊设置',roleFriends:'角色好友列表',momentHistory:'历史朋友圈',momentCompose:'发布朋友圈',chatRecords:'管理聊天记录',contactManage:'管理联系人资料',requests:'新的朋友',profile:'联系人资料',profileRole:'角色设定',addNpc:'添加联系人',discoverNpc:'发现故事人物',chatOptions:'聊天设置',settings:'设置',diagnostics:'运行日志',calendar:'日历',theme:'主题',memory:'往昔',presetPicker:'选择预设条目',worldPicker:'选择世界书条目' };
     nodes.title.textContent = screen === 'chat' ? contactDisplayName(context()) : titles[screen];
     nodes.chatMenu.hidden = screen !== 'chat';
     if(nodes.albumOptions)nodes.albumOptions.hidden=screen!=='album';
@@ -4871,6 +4878,7 @@ function parseStickerReply(reply,data,catalog,photos=[]) {
             message.stickerImages=message.stickerImages||[message.image];
             delete message.image;delete message.sticker;message.text='';
         }
+        if(!images.length&&!message.sticker&&!message.stickerImages?.length&&!voice)return splitVirtualPhotos(message.text).map((piece,i)=>({...message,...piece,...(replyTo&&i===0?{replyTo}:{})}));
         return [{...message,text:message.text||('[图片] '+description).trim(),...(images.length?{images}:{}),
             ...(replyTo?{replyTo}:{}),...(voice&&message.text&&!message.sticker?{voice:true}:{})}];
     });
@@ -4884,7 +4892,7 @@ function phoneMessageActionPrompt(data) {
         :'适合打电话时可单独输出 [[call]] 发起来电。';
     return '【聊天动作】引用实际消息时用 [[reply:消息ID]] 放在回复开头，只有需要时才引用。'+
         '语音以 [[voice]] 开头，后接说话原文，可以与引用搭配。撤回自己发出的消息用 [[recall:消息ID]] 单独发送。'+
-        instructions+' 连续消息或动作之间用 [PHONE_NEXT] 分开。';
+        instructions+' 虚拟照片用全角方括号［照片内容描述］发送。连续消息或动作之间用 [PHONE_NEXT] 分开。';
 }
 function phoneReplyTargets(data,limit=CONTEXT_MESSAGE_LIMIT) {
     return new Set(data.messages.slice(-limit).filter(m=>m.id&&!m.recalledAt&&['user','character'].includes(m.from)).map(m=>m.id));
@@ -5362,7 +5370,7 @@ function loadAutonomyUI(ctx=context()) {
     nodes.momentInteractions.checked=cfg.momentInteractions;
     if(nodes.messageBannerToggle)nodes.messageBannerToggle.checked=messageBannersEnabled(ctx);
     if(nodes.messageBannerStatus)nodes.messageBannerStatus.textContent=messageBannersEnabled(ctx)
-      ?'已开启：酒馆正文页和咕叽咕机内均可显示顶部新消息横幅。'
+      ?'已开启：酒馆正文页和咕机内均可显示顶部新消息横幅。'
       :'已关闭新消息横幅提醒。';
     const next=readRootData(ctx).socialSchedule||{};
     const due=key=>cfg[key].mode==='off'?'未启用':Number(next[key]?.nextDue)>0?new Date(next[key].nextDue).toLocaleString():'未设定';
@@ -7035,7 +7043,7 @@ function exportChatPayload(ctx,data) {
 function parseChatImport(raw) {
     const obj=JSON.parse(raw);
     if(!obj||obj.format!=='gujiguji-chat'||obj.version!==1||!Array.isArray(obj.messages)||obj.messages.length>10000)
-        throw new Error('不是受支持的咕叽咕机聊天记录');
+        throw new Error('不是受支持的咕机聊天记录');
     const imported=obj.messages.map((m,i)=>{
         if(!m||!['user','character','system'].includes(m.from)||typeof m.text!=='string'||m.text.length>50000)
             throw new Error('第'+(i+1)+'条消息格式不合法');
@@ -7749,6 +7757,7 @@ function renderMessages(data){
   const text=resolvePhonePlaceholders(visiblePhoneMessageText(message),ctx,character);
   if(message.callState)bubble.append(renderPhoneCall(message));
   else if(message.voice)bubble.append(renderVoiceMessage(text));
+  else if(message.virtualPhoto){const photo=document.createElement('details');photo.className='lp-voice-message';const title=document.createElement('summary');title.textContent='▧ 照片';const description=document.createElement('div');description.textContent=text;photo.append(title,description);bubble.append(photo);}
   else if(located){bubble.classList.add('lp-location-shell');bubble.append(located);}
   else bubble.textContent=text;
   if(message.sharePost){
@@ -8003,7 +8012,9 @@ async function sendUserMessage(text,image='',sticker=null,extra={}) {
     const data=structuredClone(readData(ctx));
     const quoted=data.messages.find(x=>x.id===quotedMessageId&&!x.recalledAt);
     const speaking=!image&&!sticker&&!extra.stickerImages?.length&&!extra.images?.length&&activePhoneCall(data.messages)?.callState==='connected';
-    const message=appendPhoneMessage(data,'user',content,{...extra,...(speaking?{callSpeech:true}:{})});
+    const pieces=image||sticker||extra.images?.length||extra.stickerImages?.length||extra.voice||speaking?[{text:content}]:splitVirtualPhotos(content);
+    const messages=pieces.map(({text,...fields})=>appendPhoneMessage(data,'user',text,{...extra,...fields,...(speaking?{callSpeech:true}:{})}));
+    const message=messages[0];
     if(quoted){message.replyTo=quoted.id;message.replyQuote=messageQuoteText(quoted).slice(0,180);}
     if(image)message.image=image;
     if(sticker){message.sticker=true;message.stickerName=sticker.label;}
@@ -8187,7 +8198,7 @@ function openPhone() {
         root.classList.add('lp-open');
         if (typeof panel.showModal === 'function' && !panel.open) panel.showModal();
         syncPhoneViewport();
-        nodes.launcher.setAttribute('aria-label', '隐藏咕叽咕机');
+        nodes.launcher.setAttribute('aria-label', '隐藏咕机');
         securityUnlocked=!phoneLockSettings().enabled;
         lockSetupStep=0;lockVerifyAttempt++;
         if(nodes?.lockPin){nodes.lockPin.value='';nodes.lockRepeat.value='';}
@@ -8211,12 +8222,12 @@ function openPhone() {
             if (!panel.isConnected || bounds.width < 100 || bounds.height < 100 || !intersectsViewport || modalMissing) {
                 const detail = `手机主屏未进入可见区域（面板 ${Math.round(bounds.left)},${Math.round(bounds.top)}，${Math.round(bounds.width)}×${Math.round(bounds.height)}；视口 ${Math.round(viewportWidth)}×${Math.round(viewportHeight)}；弹窗 ${panel.open ? '已打开' : '未打开'}）`;
                 recordError('打开手机', new Error(detail));
-                window.alert(`咕叽咕机启动错误：${detail}`);
+                window.alert(`咕机启动错误：${detail}`);
             }
         }, 650);
     } catch (error) {
         const detail = recordError('打开手机', error);
-        window.alert(`咕叽咕机启动错误：${detail}`);
+        window.alert(`咕机启动错误：${detail}`);
     }
 }
 
@@ -8233,7 +8244,7 @@ function closePhone() {
     void tickStoryClock({onClose:true});
     const panel = root.querySelector('.lp-panel');
     if (panel?.open && typeof panel.close === 'function') panel.close();
-    nodes.launcher.setAttribute('aria-label', '打开咕叽咕机');
+    nodes.launcher.setAttribute('aria-label', '打开咕机');
     scheduleLauncherProbe('关闭小手机后');
 }
 
@@ -8253,12 +8264,12 @@ function installWandEntry() {
     button.className = 'list-group-item flex-container flexGap5 gujiguji-wand-button';
     button.setAttribute('role', 'button');
     button.setAttribute('tabindex', '0');
-    button.setAttribute('aria-label', '打开咕叽咕机');
+    button.setAttribute('aria-label', '打开咕机');
     const icon = document.createElement('div');
     icon.className = 'fa-solid fa-mobile-screen-button extensionsMenuExtensionButton';
     icon.setAttribute('aria-hidden', 'true');
     const title = document.createElement('span');
-    title.textContent = '咕叽咕机';
+    title.textContent = '咕机';
     button.append(icon, title);
     button.addEventListener('click', openPhone);
     button.addEventListener('keydown', event => {
@@ -8271,7 +8282,7 @@ function installWandEntry() {
     container.append(button);
     menu.append(container);
     wandEntry = container;
-    recordActivity('启动入口', '魔法棒菜单已注册「咕叽咕机」。', 'success');
+    recordActivity('启动入口', '魔法棒菜单已注册「咕机」。', 'success');
     return true;
 }
 
@@ -8280,7 +8291,7 @@ function restoreDefaultThemeFromHost(){
  const ctx=context();
  if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')
   return window.alert('当前酒馆无法保存扩展设置');
- if(!window.confirm('恢复咕叽咕机的默认主题？当前选择会变回琉璃繁缕，已保存的其他主题资料及聊天数据不会删除。'))return;
+ if(!window.confirm('恢复咕机的默认主题？当前选择会变回琉璃繁缕，已保存的其他主题资料及聊天数据不会删除。'))return;
  const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
  settings.theme={...(settings.theme||{}),palette:'swiss',font:'system',desktopEffect:'slide',
   wallpaper:'',bindWallpaper:false,customCss:'',customCssEnabled:false};
@@ -8294,7 +8305,7 @@ function resetPhonePasswordFromHost(){
  const ctx=context();
  if(!ctx?.extensionSettings||typeof ctx.saveSettingsDebounced!=='function')
   return window.alert('当前酒馆无法保存扩展设置');
- if(!window.confirm('重置咕叽咕机锁屏密码？聊天、订单、角色与其他数据不会删除。下次打开需重新设置新密码。'))return;
+ if(!window.confirm('重置咕机锁屏密码？聊天、订单、角色与其他数据不会删除。下次打开需重新设置新密码。'))return;
  const settings=ctx.extensionSettings[SETTINGS_KEY]||={};
  delete settings.lock;lockSetupStep=0;lockVerifyAttempt++;securityUnlocked=false;
  ctx.saveSettingsDebounced();
@@ -8312,12 +8323,12 @@ function installExtensionSettingsEntry() {
     const drawer=document.createElement('div');drawer.className='inline-drawer wide100p';
     const header=document.createElement('div');header.className='inline-drawer-toggle inline-drawer-header';
     header.setAttribute('role','button');header.setAttribute('tabindex','0');
-    const title=document.createElement('b');title.textContent='咕叽咕机 · GujiGuji';
+    const title=document.createElement('b');title.textContent='咕机 · Guji';
     const chevron=document.createElement('div');chevron.className='fa-solid fa-circle-chevron-down inline-drawer-icon down';
     header.append(title,chevron);
     header.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();header.click();}});
     const controls=document.createElement('div');controls.className='inline-drawer-content gujiguji-host-controls';
-    const open=document.createElement('button');open.type='button';open.className='menu_button menu_button_icon';open.textContent='打开咕叽咕机';
+    const open=document.createElement('button');open.type='button';open.className='menu_button menu_button_icon';open.textContent='打开咕机';
     open.addEventListener('click',openPhone);
     const label=document.createElement('label');label.className='checkbox_label';
     const checkbox=document.createElement('input');checkbox.id='gujiguji-host-floating';checkbox.type='checkbox';
@@ -8346,15 +8357,15 @@ function makeUI() {
     const container = document.createElement('div');
     container.id = ROOT_ID;
     container.innerHTML = `
-      <dialog class="lp-panel" aria-label="咕叽咕机" aria-modal="true">
+      <dialog class="lp-panel" aria-label="咕机" aria-modal="true">
         <header class="lp-header">
           <button type="button" class="lp-back" data-lp="back" aria-label="返回上一层" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
-          <div class="lp-heading"><div class="lp-title" data-lp="title">咕叽咕机</div>
+          <div class="lp-heading"><div class="lp-title" data-lp="title">咕机</div>
                <div class="lp-subtitle" data-lp="subtitle">故事中的小手机</div></div>
           <button type="button" class="lp-header-menu lp-album-header-options" data-lp="albumOptions" aria-label="相册说明与设置" hidden>···</button>
           <button type="button" class="lp-header-menu lp-group-header-options" data-lp="groupOptions" aria-label="群聊设置" hidden>···</button>
           <button type="button" class="lp-header-menu" data-lp="chatMenu" aria-label="聊天设置" hidden>···</button>
-          <button type="button" class="lp-close" data-lp="close" aria-label="关闭咕叽咕机">×</button>
+          <button type="button" class="lp-close" data-lp="close" aria-label="关闭咕机">×</button>
         </header>
         <button type="button" class="lp-inline-notification lp-message-banner" data-lp="inlineNotification" aria-label="查看新消息" hidden></button>
          <div class="lp-interaction-feedback" data-lp="interactionFeedback" role="status" aria-live="polite" hidden></div>
@@ -8940,7 +8951,7 @@ function makeUI() {
             <details class="lp-tutorial-card" open>
               <summary>第一次使用</summary>
               <ol>
-                <li>在酒馆打开单人角色聊天存档，从魔法棒菜单进入「咕叽咕机」。</li>
+                <li>在酒馆打开单人角色聊天存档，从魔法棒菜单进入「咕机」。</li>
                 <li>打开「咕叽聊 → 通讯录 → 添加联系人」，点当前角色旁的「添加好友」，然后在「新的朋友」同意申请。也可以从角色设定和世界书检索 NPC，或手动创建。</li>
                 <li>打开会话后，可以连续发送几条消息，再点「生成」请角色回复。生成默认沿用酒馆连接，也可以在「设置 → API 连接」为各应用单独配置。</li>
               </ol>
@@ -8967,7 +8978,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕叽咕机 · v0.38.3</p>
+          <p class="lp-settings-hint">咕机 · v0.38.3</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">
@@ -9273,7 +9284,7 @@ function mount() {
       <path d="M21 25.3Q21.2 29.2 24 26Q26.8 29.2 27 25.3" fill="none" stroke="#61466f" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
     </svg>`;
     floating.append(floatingIcon);
-    floating.setAttribute('aria-label','打开咕叽咕机，按住可拖动');
+    floating.setAttribute('aria-label','打开咕机，按住可拖动');
     floating.setAttribute('title','轻点打开 · 拖动移动');
     floating.hidden = !floatLauncherEnabled();
     document.body.append(floating);
