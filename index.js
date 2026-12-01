@@ -117,6 +117,24 @@ function phoneIconMarkup(key){
  const shape=APP_SHAPES[key]||APP_SHAPES.settings;
  return '<svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+shape+'</svg>';
 }
+const COMPOSER_ICONS={
+ wave:'<path d="M2 10v4m4-7v10m4-15v20m4-16v12m4-10v8m4-6v4"/>',
+ emoji:'<circle cx="12" cy="12" r="9.5"/><path d="M8.3 13.8a4.3 4.3 0 0 0 7.4 0M9 9.5h.01m5.99 0h.01"/>',
+ more:'<circle cx="12" cy="12" r="9.5"/><path d="M12 8v8M8 12h8"/>',
+ generate:'<path d="M11 3.5c1.3 4.8 2.7 6.2 7.5 7.5-4.8 1.3-6.2 2.7-7.5 7.5C9.7 13.7 8.3 12.3 3.5 11 8.3 9.7 9.7 8.3 11 3.5Z"/><circle cx="19.4" cy="4.8" r="1.7"/>',
+ send:'<path d="m21 3-6.4 18-3.7-7.9L3 9.4 21 3ZM11 13l5-5"/>'
+};
+function composerIconMarkup(key){
+ return `<svg data-compose-icon="${key}" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${COMPOSER_ICONS[key]}</svg>`;
+}
+function updateComposerAction(button,hasDraft,{generating=false,sending=false,generationLabel='生成角色回复'}={}){
+ const mode=generating||(!hasDraft&&!sending)?'generate':'send';
+ const label=generating?'正在'+generationLabel:sending?'正在发送消息':mode==='send'?'发送消息':generationLabel;
+ button.title=label;
+ button.setAttribute?.('data-compose-action',mode);
+ button.setAttribute?.('aria-label',label);
+ button.setAttribute?.('aria-busy',String(generating||sending));
+}
 const DESKTOP_PAGE_SIZE=8;
 let desktopPage=0;
 let desktopEditMode=false;
@@ -1261,7 +1279,7 @@ async function identifyAlbumPhotos(images,names,isSticker=false,ctx=context()){
 async function loadAlbumController(){
  if(albumController)return albumController;
  if(albumLoadPromise)return albumLoadPromise;
- albumLoadPromise=import('./album.js?v=0.39.2').then(mod=>{
+ albumLoadPromise=import('./album.js?v=0.39.3').then(mod=>{
   albumController=mod.createAlbumModule({context,getNodes:()=>nodes,
    sharedPhotos:()=>characterPhotos(),saveSharedPhotos:saveCharacterPhotos,
    safetyWarningDisabled:()=>context()?.extensionSettings?.[SETTINGS_KEY]?.albumSafetyWarningDisabled===true,
@@ -1283,11 +1301,12 @@ async function loadAlbumController(){
 async function loadGroupsController(){
  if(groupsController)return groupsController;
  if(groupsLoadPromise)return groupsLoadPromise;
- groupsLoadPromise=import('./groups.js?v=0.39.2').then(mod=>{
+ groupsLoadPromise=import('./groups.js?v=0.39.3').then(mod=>{
   groupsController=mod.createGroupsModule({context,getNodes:()=>nodes,readRootData,writeData,galleryPeople,
    isPhoneFriend,contactCharacter,phoneGenerate,stripModelReasoning,notifyInteraction,openSharedPost,encodeAvatarPhoto,
    stickerLibrary:()=>stickerLibrary(context()),stickerPrompt,chooseStickerCandidates,parseMessageStickers,renderLegacyPhoneSticker,
    messageQuoteText,visiblePhoneMessageText,canRecallMessage,recallPhoneMessage,renderVoiceMessage,
+   composerIconMarkup,updateComposerAction,
    splitVirtualPhotos,renderChatMedia,attachMessageHold,saveChatFavorite,openChatLibrary,phoneAccountScope,phoneMemoryText,
    refreshChatList:()=>{if(mounted&&nodes&&selectedCharacter(context()))renderChatLists(context(),contactCharacter(context()),readData(context()));},
    userPhoneName:()=>phoneUserDisplayName(context()),
@@ -4319,7 +4338,7 @@ function formatQunxingScan(ctx,result){
 async function loadWeiboController(){
  if(weiboController)return weiboController;
  if(weiboLoadPromise)return weiboLoadPromise;
- weiboLoadPromise=import('./weibo.js?v=0.39.2').then(module=>{
+ weiboLoadPromise=import('./weibo.js?v=0.39.3').then(module=>{
   weiboController=module.createWeiboModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,
    phoneGenerate:(ctx,options,data)=>phoneGenerate(ctx,{...options,task:options?.task||'weibo'},data),
@@ -4385,7 +4404,7 @@ async function loadWeiboController(){
 async function loadShoppingController(){
  if(shoppingController)return shoppingController;
  if(shoppingLoadPromise)return shoppingLoadPromise;
- shoppingLoadPromise=import('./shopping.js?v=0.39.2').then(module=>{
+ shoppingLoadPromise=import('./shopping.js?v=0.39.3').then(module=>{
   shoppingController=module.createShoppingModule({context,getNodes:()=>nodes});
   return shoppingController;
  }).catch(error=>{
@@ -4399,7 +4418,7 @@ async function loadShoppingController(){
 async function loadTakeoutController(){
  if(takeoutController)return takeoutController;
  if(takeoutLoadPromise)return takeoutLoadPromise;
- takeoutLoadPromise=import('./takeout.js?v=0.39.2').then(module=>{
+ takeoutLoadPromise=import('./takeout.js?v=0.39.3').then(module=>{
   takeoutController=module.createTakeoutModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,currentPersona,
    walletChargeOrder,walletRefundOrder,walletMoney,
@@ -4419,7 +4438,7 @@ async function loadTakeoutController(){
 async function loadPhoneMemoryController(){
  if(memoryController)return memoryController;
  if(memoryLoadPromise)return memoryLoadPromise;
- memoryLoadPromise=import('./memory.js?v=0.39.2').then(module=>{
+ memoryLoadPromise=import('./memory.js?v=0.39.3').then(module=>{
   memoryController=module.createPhoneMemoryModule({
    context,getNodes:()=>nodes,readRootData,recordError,recordActivity,
    writeData:(ctx,data)=>writeData(ctx,data,{savePhoneMemory:true}),
@@ -4853,12 +4872,10 @@ function updateBusy() {
     const hasDraft=Boolean(nodes.input.value?.trim());
     const canGenerate=Boolean(isFriend&&canGenerateChatReply(data));
     nodes.send.disabled=busy||!isFriend||(!hasDraft&&!canGenerate);
-    nodes.send.textContent=busy&&busyKind==='reply'?'生成中…':hasDraft?'发送':'生成';
-    nodes.send.title=hasDraft?'发送消息，不调用模型':'生成角色回复';
-    nodes.send.setAttribute?.('aria-label',nodes.send.title);
+    updateComposerAction(nodes.send,hasDraft,{generating:busy&&busyKind==='reply',sending:busy&&busyKind==='send'});
     if(nodes.voiceToggle){
-        nodes.voiceToggle.textContent=voiceCompose?'文字':'语音';
         nodes.voiceToggle.setAttribute('aria-pressed',String(voiceCompose));
+        nodes.voiceToggle.title=voiceCompose?'切换至文字输入':'切换至语音输入';
         nodes.input.placeholder=voiceCompose?'输入要说的话':'发送消息';
     }
     nodes.diagnosticState.textContent = busy
@@ -9461,12 +9478,12 @@ function makeUI() {
             </div>
             <p>立即调整故事时间，不会定时发送，也不会修改以前的消息；下一条消息使用新时间。</p>
           </div>
-          <div class="lp-composer">
-            <button type="button" class="lp-tool-btn" data-chat-tool="emoji" aria-label="表情包">☺</button>
-            <button type="button" class="lp-tool-btn lp-voice-toggle" data-lp="voiceToggle" aria-label="切换语音输入" aria-pressed="false">语音</button>
+          <div class="lp-composer lp-composer-row">
+            <button type="button" class="lp-tool-btn lp-voice-toggle" data-lp="voiceToggle" aria-label="语音输入" aria-pressed="false" title="切换至语音输入">${composerIconMarkup('wave')}</button>
             <textarea data-lp="input" rows="1" placeholder="发送消息" aria-label="手机消息内容"></textarea>
-            <button type="button" class="lp-tool-btn" data-chat-tool="more" aria-label="更多功能">＋</button>
-            <button type="button" data-lp="send" aria-label="生成角色回复" disabled>生成</button>
+            <button type="button" class="lp-tool-btn" data-chat-tool="emoji" aria-label="表情包" title="表情包">${composerIconMarkup('emoji')}</button>
+            <button type="button" class="lp-tool-btn" data-chat-tool="more" aria-label="更多功能" title="更多功能">${composerIconMarkup('more')}</button>
+            <button type="button" class="lp-composer-action" data-lp="send" data-compose-action="generate" aria-label="生成角色回复" title="生成角色回复" disabled>${composerIconMarkup('generate')}${composerIconMarkup('send')}</button>
           </div>
           <div class="lp-emoji-panel" data-lp="emojiPanel" hidden></div>
           <div class="lp-more-panel" data-lp="morePanel" hidden>
@@ -9667,7 +9684,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕机 · v0.39.2</p>
+          <p class="lp-settings-hint">咕机 · v0.39.3</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">

@@ -108,7 +108,7 @@ test('phone opens into a launcher with one chat composer action', () => {
     assert.match(html, /data-lp-screen="diagnostics"/);
     assert.match(html, /data-lp="homeLogCount"/);
     assert.match(html, /data-lp="diagnosticState"/);
-    assert.match(html, /data-lp="send"[^>]*disabled>生成/);
+    assert.match(html, /data-lp="send" data-compose-action="generate"[^>]*disabled><svg data-compose-icon="generate"/);
     assert.match(html, /data-lp="floatingLauncher"/);
     assert.match(html, /<dialog class="lp-panel"/);
     assert.equal((html.match(/data-lp="send"/g) || []).length, 1);
@@ -142,7 +142,8 @@ test('the same composer action sends a draft and generates only on a separate cl
       renderMessages = () => {};
       mounted = true;
       nodes = {
-          input: {value: '你好呀', dispatchEvent() {}}, send: {}, time: {},
+          input: {value: '你好呀', dispatchEvent() {}},
+          send: {attributes:{}, setAttribute(name,value){this.attributes[name]=value;}}, time: {},
           quotedPreview: {}, morePanel: {}, emojiPanel: {}, status: {dataset: {}}, diagnosticState: {}
       };
       updateBusy();
@@ -150,13 +151,15 @@ test('the same composer action sends a draft and generates only on a separate cl
       globalThis.composer = nodes;
       globalThis.logs = diagnostics;
     `, runtime);
-    assert.equal(runtime.composer.send.textContent, '发送');
+    assert.equal(runtime.composer.send.attributes['data-compose-action'], 'send');
+    assert.equal(runtime.composer.send.attributes['aria-label'], '发送消息');
     await Promise.all([runtime.sendOnce(), runtime.sendOnce()]);
     assert.equal(generationCount, 0);
     assert.equal(saveCount, 1);
     assert.equal(ctx.chatMetadata.st_little_phone_v1.messages.length, 1);
     assert.equal(runtime.composer.input.value, '');
-    assert.equal(runtime.composer.send.textContent, '生成');
+    assert.equal(runtime.composer.send.attributes['data-compose-action'], 'generate');
+    assert.equal(runtime.composer.send.attributes['aria-label'], '生成角色回复');
     assert.equal(runtime.composer.send.disabled, false);
 
     await Promise.all([runtime.sendOnce(), runtime.sendOnce()]);

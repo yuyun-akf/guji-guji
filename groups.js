@@ -13,6 +13,12 @@ export function createGroupsModule(api){
  const virtualParts=(text,extra={})=>api.splitVirtualPhotos?.(text,extra)||[{text,...extra}];
  const uid=()=> 'grp-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8);
  const button=(label,action,id='')=>{const b=el('button','lp-group-button',label);b.type='button';b.dataset.groupAction=action;if(id)b.dataset.groupId=id;return b;};
+ const composerTool=(label,action,icon,cls)=>{
+  const tool=button('',action);tool.classList.add('lp-tool-btn',cls);
+  tool.setAttribute('aria-label',label);tool.title=label;
+  tool.innerHTML=api.composerIconMarkup?.(icon)||'';
+  return tool;
+ };
  const who=id=>id==='user'?(api.userPhoneName?.()||'我'):api.galleryPeople().find(x=>x.id===id)?.name||'已退出成员';
  const groupTitle=g=>g.remark||g.name||'群聊';
  const quoteText=(message,hidePhotoDescription=false)=>api.messageQuoteText?.(message,hidePhotoDescription)||String(message.text||'[图片]');
@@ -138,19 +144,22 @@ export function createGroupsModule(api){
    const targetMsg=messageMap.get(state.quoteId);
    if(targetMsg&&!targetMsg.recalledAt){const quote=el('div','lp-group-compose-quote','引用 '+quoteLabel(targetMsg,true).slice(0,95));
     quote.append(button('×','cancel-quote'));compose.append(quote);}
-   const controls=el('div','lp-group-composer-controls');
-   const emoji=button('☺','emoji');emoji.classList.add('lp-tool-btn','lp-group-tool-btn');
+   const controls=el('div','lp-group-composer-controls lp-composer-row');
+   const emoji=composerTool('表情包','emoji','emoji','lp-group-tool-btn');
    const input=el('textarea');input.rows=1;input.maxLength=1000;input.dataset.groupInput='message';
    input.placeholder=state.voice?'输入要说的话':'发送消息';input.value=state.draft;
    input.disabled=state.sending||state.busy;input.setAttribute('aria-label','群聊消息内容');
-   const more=button('＋','more');more.classList.add('lp-tool-btn','lp-group-tool-btn');
-   const voice=button(state.voice?'文字':'语音','voice');
-   voice.classList.add('lp-tool-btn','lp-voice-toggle');voice.setAttribute('aria-pressed',String(state.voice));
-   voice.setAttribute('aria-label','切换语音输入');
-   const submit=button('','submit');submit.classList.add('lp-group-submit');
+   const more=composerTool('更多功能','more','more','lp-group-tool-btn');
+   const voice=composerTool('语音输入','voice','wave','lp-voice-toggle');
+   voice.setAttribute('aria-pressed',String(state.voice));
+   voice.title=state.voice?'切换至文字输入':'切换至语音输入';
+   voice.disabled=state.busy||state.sending;
+   const submit=button('','submit');submit.classList.add('lp-composer-action','lp-group-submit');
+   submit.innerHTML=['generate','send'].map(icon=>api.composerIconMarkup?.(icon)||'').join('');
    const updateCompose=()=>{
-    const label=state.busy?'生成中…':state.sending?'发送中…':state.draft.trim()?'发送':'生成';
-    submit.textContent=label;submit.disabled=state.busy||state.sending;
+    submit.disabled=state.busy||state.sending;
+    api.updateComposerAction?.(submit,Boolean(state.draft.trim()),{
+     generating:state.busy,sending:state.sending,generationLabel:'生成群成员回复'});
    };
    updateCompose();
    input.addEventListener('input',()=>{state.draft=input.value;updateCompose();});
@@ -159,7 +168,7 @@ export function createGroupsModule(api){
      event.preventDefault();submit.click();
     }
    });
-   controls.append(emoji,voice,input,more,submit);compose.append(controls);
+   controls.append(voice,input,emoji,more,submit);compose.append(controls);
    if(state.tool==='emoji'){
     const picker=el('div','lp-group-emoji-panel lp-emoji-panel');
     for(const sticker of (api.stickerLibrary?.()||[])){

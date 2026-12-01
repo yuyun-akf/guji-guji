@@ -338,6 +338,22 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         const tool = key => screen('chat').locator('[data-chat-tool="' + key + '"]');
         const groupAction = key => screen('groups').locator('[data-group-action="' + key + '"]');
         const more = async key => { await tool('more').tap(); await tool(key).tap(); };
+        const assertComposer = async (composer, viewportWidth) => {
+            const controls = await composer.locator(':scope > *').evaluateAll(nodes => nodes.map(node => ({
+                type: node.querySelector('svg')?.getAttribute('data-compose-icon') ?? node.tagName,
+                text: node.textContent.trim(),
+                ...node.getBoundingClientRect().toJSON(),
+            })));
+            assert.deepEqual(controls.map(({type}) => type), ['wave','TEXTAREA','emoji','more','generate']);
+            assert.ok(controls.every(({text,bottom,right}, i) => text === '' && bottom === controls[0].bottom
+                && right <= viewportWidth && (i === 0 || controls[i-1].right < controls[i].left)));
+        };
+        const assertComposeAction = async (action, mode, label) => {
+            assert.equal(await action.getAttribute('aria-label'), label);
+            assert.equal(await action.getAttribute('data-compose-action'), mode);
+            assert.ok(await action.locator('[data-compose-icon="' + mode + '"]').isVisible());
+            assert.equal(await action.locator('[data-compose-icon="' + (mode === 'send' ? 'generate' : 'send') + '"]').isVisible(), false);
+        };
         const assertAligned = async fields => {
             const boxes = await fields.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()));
             assert.ok(boxes.length > 1);
@@ -367,17 +383,24 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         const invalidated = screen('chat').locator('.lp-payment-card').filter({ hasText: '¥50.00' });
         await invalidated.getByText('原正文记录已不匹配', { exact: true }).waitFor();
         assert.equal(await invalidated.getAttribute('data-payment-open'), null);
+        await page.setViewportSize({ width: 320, height: 800 });
+        await assertComposer(screen('chat').locator('.lp-composer-row'), 320);
+        await assertComposeAction(control('send'), 'generate', '生成角色回复');
+        await page.setViewportSize({ width: 360, height: 800 });
         await control('input').fill('到了［桌上一杯茶］［窗边的书］');
-        assert.equal(await control('send').innerText(), '发送');
+        await assertComposeAction(control('send'), 'send', '发送消息');
         await control('send').tap();
         await screen('chat').locator('.lp-virtual-photo').last().waitFor();
         assert.equal(await screen('chat').locator('.lp-virtual-photo').count(), 2);
         assert.equal(await page.evaluate(() => calls), 0);
-        assert.equal(await control('send').innerText(), '生成');
+        await assertComposeAction(control('send'), 'generate', '生成角色回复');
         await control('send').tap();
         await screen('chat').locator('.lp-virtual-photo').getByText('灯光下的窗户').waitFor();
         assert.equal(await page.evaluate(() => calls), 1);
         await control('voiceToggle').tap();
+        assert.equal(await control('voiceToggle').getAttribute('aria-pressed'), 'true');
+        assert.equal(await control('input').getAttribute('placeholder'), '输入要说的话');
+        assert.ok(await control('voiceToggle').locator('[data-compose-icon="wave"]').isVisible());
         await control('input').fill('稍后见');
         await control('send').tap();
         await screen('chat').locator('.lp-voice-message summary').tap();
@@ -431,11 +454,16 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         await control('back').tap();
         await control('recentChats').getByText('读书群', { exact: true }).tap();
         await screen('groups').getByText('桌上一杯茶', { exact: true }).waitFor();
+        await assertComposer(screen('groups').locator('.lp-composer-row'), 360);
+        await groupAction('voice').tap();
+        assert.equal(await groupAction('voice').getAttribute('aria-pressed'), 'true');
+        await groupAction('voice').tap();
+        assert.equal(await groupAction('voice').getAttribute('aria-pressed'), 'false');
         await screen('groups').getByRole('textbox', { name: '群聊消息内容' }).fill('来［门边的鞋］');
-        assert.equal(await groupAction('submit').innerText(), '发送');
+        await assertComposeAction(groupAction('submit'), 'send', '发送消息');
         await groupAction('submit').tap();
         await screen('groups').getByText('门边的鞋', { exact: true }).waitFor();
-        assert.equal(await groupAction('submit').innerText(), '生成');
+        await assertComposeAction(groupAction('submit'), 'generate', '生成群成员回复');
         await page.evaluate(() => {window.groupReply=JSON.stringify({
             messages:[{speaker:'primary',text:'再看看［刚翻开的书］',replyTo:ctx.chatMetadata.st_little_phone_v1.groupChats[0].messages.at(-1).id}]
         });});

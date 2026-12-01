@@ -596,42 +596,67 @@
 }
 
 #st-little-phone-root .lp-composer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px;
+  order: 20;
   flex: 0 0 auto;
-  padding: 11px;
-  background: var(--lp-paper);
+  padding: 8px 9px max(8px, env(safe-area-inset-bottom, 0px));
+  background: var(--lp-white);
   border-top: 1px solid var(--lp-border);
 }
-
-
-#st-little-phone-root .lp-composer textarea {
-  flex: 1 1 auto;
+#st-little-phone-root .lp-composer-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) repeat(2, 36px) 42px;
+  align-items: end;
+  gap: 4px;
   min-width: 0;
-  min-height: 39px;
-  max-height: 120px;
-  resize: vertical;
-  padding: 9px 11px;
-  background: #fff;
-  color: var(--lp-ink);
-  border: 1px solid var(--lp-ice);
+}
+#st-little-phone-root .lp-composer-row > textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  margin: 0;
+  padding: 10px 12px;
+  background: var(--lp-white);
+  color: var(--lp-navy);
+  border: 1px solid var(--lp-border);
   border-radius: 12px;
   font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  resize: none;
+  box-shadow: none;
 }
-
-#st-little-phone-root .lp-composer button {
-  flex: 0 0 auto;
-  height: 39px;
-  padding: 0 14px;
+#st-little-phone-root .lp-composer-row > textarea::placeholder { color: var(--lp-soft-ink) !important; }
+#st-little-phone-root .lp-composer-row > button {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0;
   border: 0;
   border-radius: 12px;
-  background: var(--lp-slate);
-  color: white;
-  font-weight: 600;
-  font-size: 13px;
+  background: transparent;
+  color: var(--lp-navy);
+  box-shadow: none;
+  line-height: 1;
   cursor: pointer;
+}
+#st-little-phone-root .lp-composer-row > button > svg { display: block; pointer-events: none; }
+#st-little-phone-root .lp-composer-row .lp-voice-toggle svg { width: 24px; height: 24px; }
+#st-little-phone-root .lp-composer-row .lp-voice-toggle[aria-pressed="true"] { background: var(--lp-ice); }
+#st-little-phone-root .lp-composer-row > .lp-composer-action {
+  background: var(--lp-slate);
+  color: var(--lp-white);
+}
+#st-little-phone-root .lp-composer-row > .lp-composer-action[data-compose-action="send"] { background: var(--lp-navy); }
+#st-little-phone-root .lp-composer-action[data-compose-action="generate"] [data-compose-icon="send"],
+#st-little-phone-root .lp-composer-action[data-compose-action="send"] [data-compose-icon="generate"] { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  #st-little-phone-root:not([data-motion="off"]) .lp-composer-action[aria-busy="true"] > svg {
+    animation: lp-typing-pulse 1.4s ease-in-out infinite;
+  }
 }
 
 #st-little-phone-root button:disabled,
@@ -1184,34 +1209,6 @@
   background:#fff1f2;
   color:#a34654;
 }
-#st-little-phone-root .lp-chat .lp-composer {
-  flex:0 0 auto;
-  display:flex;
-  flex-direction:row;
-  flex-wrap:wrap;
-  align-items:flex-end;
-  gap:7px;
-  background:#fafafa;
-  padding:9px 10px;
-}
-#st-little-phone-root .lp-chat .lp-composer textarea {
-  flex:1 1 60%;
-  height:40px;
-  min-height:40px;
-  max-height:95px;
-  padding:10px;
-  font-size:14px;
-  resize:none;
-  border:1px solid #e7e4e8;
-  border-radius:9px;
-}
-#st-little-phone-root .lp-chat .lp-composer button {
-  flex:0 0 auto;
-  height:40px;
-  padding:0 13px;
-  font-size:13px;
-  border-radius:9px;
-}
 #st-little-phone-root .lp-options-body {
   padding:14px;
   display:flex;
@@ -1470,12 +1467,6 @@
 #st-little-phone-root .lp-emoji-panel,#st-little-phone-root .lp-more-panel{flex:0 0 auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:9px;gap:8px;background:var(--lp-ice);border-top:1px solid var(--lp-ice);}
 #st-little-phone-root .lp-emoji-panel button,#st-little-phone-root .lp-more-panel button{min-height:40px;border:1px solid var(--lp-ice);border-radius:9px;background:white;font-size:16px;color:var(--lp-navy);}
 #st-little-phone-root .lp-more-panel button{font-size:13px;}
-#st-little-phone-root .lp-chat .lp-composer .lp-tool-btn{padding:0 7px!important;min-width:32px;height:40px;font-size:20px!important;background:transparent;color:#5b5562;border:0;}
-#st-little-phone-root .lp-chat .lp-composer{flex-wrap:nowrap;padding:7px;gap:3px;}
-#st-little-phone-root .lp-chat .lp-composer textarea{flex:1 1 auto;min-width:0;font-size:14px;}
-#st-little-phone-root .lp-chat .lp-composer button[data-lp="send"]{
-  padding:0 8px;min-width:43px;font-size:12px;background:var(--lp-slate);color:var(--lp-navy);
-}
 
 /* User-owned image stickers: empty on install, shared across conversations. */
 #st-little-phone-root .lp-sticker-library,
@@ -2477,7 +2468,6 @@
 #st-little-phone-root .lp-message .lp-bubble{touch-action:pan-y;}
 
 /* Attachments expand below composer and shrink scroll region above it. */
-#st-little-phone-root .lp-chat .lp-composer{order:20;flex:0 0 auto;}
 #st-little-phone-root .lp-chat .lp-emoji-panel,
 #st-little-phone-root .lp-chat .lp-more-panel{
   order:21;flex:0 0 auto;max-height:min(36vh,310px);
@@ -2498,10 +2488,6 @@
 #st-little-phone-root .lp-chat .lp-messages::-webkit-scrollbar-thumb{
   background:color-mix(in srgb,var(--lp-slate) 40%,transparent);border-radius:8px;
 }
-#st-little-phone-root .lp-chat .lp-composer textarea{
-  scrollbar-width:none;overflow-y:auto;resize:none;
-}
-#st-little-phone-root .lp-chat .lp-composer textarea::-webkit-scrollbar{display:none!important;width:0!important;}
 
 /* Smaller horizontal WeChat-like financial cards. Pending var(--lp-rose),
    accepted var(--lp-blush), and expired/declined/invalidated a grey-blue. */
@@ -2749,12 +2735,11 @@
 }
 
 /* Keep text-entry scrollbars invisible despite the global app-scrollbar rule. */
-#st-little-phone-root .lp-composer textarea,
-#st-little-phone-root .lp-chat .lp-composer textarea,
+#st-little-phone-root .lp-composer-row textarea,
 #st-little-phone-root .lp-wb-editor textarea{
  scrollbar-width:none!important;
 }
-#st-little-phone-root .lp-composer textarea::-webkit-scrollbar,
+#st-little-phone-root .lp-composer-row textarea::-webkit-scrollbar,
 #st-little-phone-root .lp-wb-editor textarea::-webkit-scrollbar{display:none!important;width:0!important;}
 
 /* Fallbacks for Android WebViews without color-mix() support. */
@@ -3322,8 +3307,7 @@
 #st-little-phone-root .lp-album-field{display:flex;flex-direction:column;gap:5px;font-size:12px;}
 #st-little-phone-root .lp-album-field input,
 #st-little-phone-root .lp-album-field select,
-#st-little-phone-root .lp-group-create input:not([type="checkbox"]),
-#st-little-phone-root .lp-group-composer textarea{
+#st-little-phone-root .lp-group-create input:not([type="checkbox"]){
  width:100%;box-sizing:border-box;color:var(--lp-navy);background:var(--lp-white);
  border:1px solid var(--lp-slate);border-radius:9px;padding:9px;font:inherit;
 }
@@ -3401,8 +3385,6 @@
  margin-top:7px;border-radius:7px;overflow-wrap:anywhere;
 }
 #st-little-phone-root .lp-group-share img{max-width:100%;max-height:180px;object-fit:contain;}
-#st-little-phone-root .lp-group-composer{display:flex;flex-wrap:wrap;gap:6px;}
-#st-little-phone-root .lp-group-composer textarea{flex-basis:100%;resize:vertical;}
 
 #st-little-phone-root .lp-group-avatar{width:52px;height:52px;border-radius:13px;object-fit:cover;border:1px solid var(--lp-slate);}
 #st-little-phone-root .lp-group-photo{display:block;max-width:100%;max-height:190px;object-fit:contain;border-radius:9px;margin-top:7px;}
@@ -4744,16 +4726,6 @@
  align-self:flex-end;border:0;background:transparent;color:inherit;
  opacity:.65;padding:1px 3px;font-size:11px;
 }
-#st-little-phone-root .lp-group-composer{
- flex-shrink:0;display:flex;flex-direction:column;gap:8px;
- padding:10px;background:var(--lp-ice);border:0;
-}
-#st-little-phone-root .lp-group-composer textarea{
- min-height:46px;max-height:110px;resize:vertical;box-sizing:border-box;
- width:100%;padding:9px 12px;border-radius:12px;
- border:1px solid var(--lp-border);background:var(--lp-white);
- color:var(--lp-navy);font:inherit;
-}
 #st-little-phone-root .lp-group-compose-quote{
  display:flex;align-items:center;justify-content:space-between;gap:8px;
  padding:8px 10px;border-radius:9px;background:var(--lp-white);
@@ -5075,20 +5047,8 @@
 }
 #st-little-phone-root .lp-group-chat-compose{
  flex:0 0 auto;display:flex;flex-direction:column;gap:6px;
- padding:7px 8px!important;box-sizing:border-box;width:100%;
+ padding:8px 9px max(8px,env(safe-area-inset-bottom,0px));width:100%;
  max-width:100%;background:var(--lp-white);border-top:1px solid var(--lp-border);
-}
-#st-little-phone-root .lp-group-composer-controls{
- display:flex;width:100%;align-items:center;gap:5px;min-width:0;
-}
-#st-little-phone-root .lp-group-chat-compose .lp-group-composer-controls textarea{
- flex:1 1 auto;min-width:0;width:0;max-width:none;min-height:43px;height:43px;
- padding:9px 11px;border-radius:10px;resize:none;box-sizing:border-box;
- border:1px solid var(--lp-border);background:var(--lp-white);font-size:14px;
-}
-#st-little-phone-root .lp-group-chat-compose .lp-group-submit{
- flex:0 0 auto;min-width:0;min-height:43px;height:43px;padding:0 9px;
- background:var(--lp-slate);color:var(--lp-navy);font-size:12px;white-space:nowrap;
 }
 #st-little-phone-root .lp-group-avatar-editor{
  display:flex;align-items:center;gap:12px;min-width:0;
@@ -5148,11 +5108,6 @@
 }
 
 /* v0.36 — group composer media controls */
-#st-little-phone-root .lp-group-chat-compose .lp-group-tool-btn{
- flex:0 0 29px;width:29px;min-width:29px;min-height:43px;
- padding:0!important;background:transparent;border:0!important;
- color:var(--lp-navy);font-size:22px;line-height:1;
-}
 #st-little-phone-root .lp-group-chat-compose .lp-group-emoji-panel{
  max-height:242px;overflow-y:auto;min-height:0;
  grid-template-columns:repeat(4,minmax(0,1fr));
@@ -5545,8 +5500,7 @@
 
 /* Chat composer grows with text up to five visible lines. */
 #st-little-phone-root .lp-chat .lp-composer textarea[data-lp="input"]{
- height:auto;min-height:40px;max-height:none;line-height:22px;
- resize:none;box-sizing:border-box;overflow-y:hidden;
+ height:auto;max-height:none;overflow-y:hidden;
 }
 
 /* Payment cards use a single tap target; actions are not embedded in the bubble. */
@@ -5581,13 +5535,6 @@
 #st-little-phone-root .lp-voice-message audio { display: block; max-width: 100%; width: 220px; }
 #st-little-phone-root .lp-voice-message audio[hidden],
 #st-little-phone-root .lp-group-message-actions button[hidden] { display: none; }
-#st-little-phone-root .lp-chat .lp-composer .lp-voice-toggle,
-#st-little-phone-root .lp-group-composer-controls .lp-voice-toggle {
-  flex: 0 0 auto;
-  font-size: 12px !important;
-  min-width: 34px;
-}
-#st-little-phone-root .lp-voice-toggle[aria-pressed="true"] { font-weight: 700; }
 #st-little-phone-root .lp-group-tools-menu { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 8px; }
 #st-little-phone-root .lp-chat-library { padding: 12px; }
 #st-little-phone-root .lp-chat-library:has(.lp-library-files:not([hidden])) { background: var(--lp-ice); }

@@ -44,6 +44,6 @@ test('desktop UI and location/transaction panels stay wired',()=>{
  assert.ok(!markup.includes('class="lp-home-dock"'));
  assert.ok(source.includes('function locationCard('));
  assert.ok(source.includes("nodes.close.hidden=true"));
- const composer=markup.lastIndexOf('class="lp-composer"'),tools=markup.lastIndexOf('class="lp-more-panel"');
- assert.ok(tools>composer,'attachments belong after composer');
+ const composer=markup.lastIndexOf('class="lp-composer lp-composer-row"'),tools=markup.lastIndexOf('class="lp-more-panel"');
+ assert.ok(composer>=0&&tools>composer,'attachments belong after composer');
 });
