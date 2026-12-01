@@ -3706,13 +3706,26 @@ function phoneCallLabel(message) {
     const seconds=Math.floor(elapsed/1000);
     return label+' · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
 }
-function renderVoiceMessage(text) {
+let phoneVoiceMode=false;
+const phoneVoiceProviders=new Map();
+export function registerPhoneVoiceProvider(id,provider){
+ if(!id||typeof provider?.synthesize!=='function')throw new TypeError('Invalid voice provider');
+ phoneVoiceProviders.set(id,provider);
+ return ()=>phoneVoiceProviders.delete(id);
+}
+export async function synthesizePhoneVoice(message,providerId,voiceId){
+ const provider=phoneVoiceProviders.get(providerId);
+ if(!provider)throw Error('语音服务尚未连接');
+ return provider.synthesize({text:message.text,voiceId});
+}
+function renderVoiceMessage(text,message={}) {
     const details=document.createElement('details');details.className='lp-voice-message';
     const tab=document.createElement('summary');
     const duration=Math.max(1,Math.min(60,Math.ceil(Array.from(text.replace(/\s/g,'')).length/5)));
-    tab.textContent='语音消息 '+duration+'″';
+    tab.textContent='◖))) '+(message.duration||duration)+'″';
     const line=document.createElement('div');line.className='lp-voice-transcript';line.textContent=text;
     details.append(tab,line);
+    if(message.audioUrl&&/^(https?:|blob:|data:audio\/)/i.test(message.audioUrl)){const audio=document.createElement('audio');audio.controls=true;audio.preload='none';audio.src=message.audioUrl;details.append(audio);}
     return details;
 }
 function renderPhoneCall(message) {
@@ -4421,6 +4434,8 @@ function updateBusy() {
         : statusText || '空闲：当前没有正在运行的请求。';
     const canGenerate = Boolean(isFriend && !busy && canGenerateChatReply(data));
     nodes.generate.disabled = !canGenerate;
+    nodes.send.hidden=!nodes.input.value.trim();
+    nodes.generate.hidden=Boolean(nodes.input.value.trim());
     nodes.generate.textContent = '生成';
     nodes.generate.title = canGenerate ? '生成回复：将连续发送的玩家消息一起交给模型（1 次 API 请求）' : '先发送玩家消息，再生成角色回复';
 }
@@ -7627,6 +7642,7 @@ async function jumpStoryTime(amount,unit='minutes') {
     finally{finishBusy(job);if(mounted&&sameSession(session))render();}
 }
 function startChatTool(action) {
+    if(action==='voiceMode'){phoneVoiceMode=!phoneVoiceMode;nodes.input.placeholder=phoneVoiceMode?'输入语音内容':'发送消息';nodes.input.focus();return;}
     if(action==='photo'){nodes.chatImageInput.click();return;}
     if(action==='location'){
         const location=window.prompt('输入故事中的地点');
@@ -7756,7 +7772,7 @@ function renderMessages(data){
   const located=!payment?locationCard(message.text):null;
   const text=resolvePhonePlaceholders(visiblePhoneMessageText(message),ctx,character);
   if(message.callState)bubble.append(renderPhoneCall(message));
-  else if(message.voice)bubble.append(renderVoiceMessage(text));
+  else if(message.voice)bubble.append(renderVoiceMessage(text,message));
   else if(message.virtualPhoto){const photo=document.createElement('details');photo.className='lp-voice-message';const title=document.createElement('summary');title.textContent='▧ 照片';const description=document.createElement('div');description.textContent=text;photo.append(title,description);bubble.append(photo);}
   else if(located){bubble.classList.add('lp-location-shell');bubble.append(located);}
   else bubble.textContent=text;
@@ -8032,7 +8048,7 @@ async function sendUserMessage(text,image='',sticker=null,extra={}) {
     }catch(e){if(sameSession(session))setStatus(recordError('发送消息',e),'error');}
     finally{finishBusy(job);if(mounted)render();}
 }
-async function send() { return sendUserMessage(nodes.input.value); }
+async function send() { return sendUserMessage(nodes.input.value,'',null,phoneVoiceMode?{voice:true,duration:Math.max(1,Math.min(60,Math.ceil(Array.from(nodes.input.value.trim()).length/5)))}:{}); }
 
 function rememberFriendship(data, nextState, notice) {
     const from = friendshipState(data);
@@ -8820,6 +8836,7 @@ function makeUI() {
             <p>立即调整故事时间，不会定时发送，也不会修改以前的消息；下一条消息使用新时间。</p>
           </div>
           <div class="lp-composer">
+            <button type="button" class="lp-tool-btn" data-chat-tool="voiceMode" aria-label="切换语音输入">◖</button>
             <button type="button" class="lp-tool-btn" data-chat-tool="emoji" aria-label="表情包">☺</button>
             <textarea data-lp="input" rows="1" placeholder="发送消息" aria-label="手机消息内容"></textarea>
             <button type="button" class="lp-tool-btn" data-chat-tool="more" aria-label="更多功能">＋</button>
@@ -9747,7 +9764,7 @@ function mount() {
         input.style.height=Math.min(input.scrollHeight,max)+'px';
         input.style.overflowY=input.scrollHeight>max?'auto':'hidden';
     };
-    nodes.input.addEventListener('input',resizeChatInput);
+    nodes.input.addEventListener('input',()=>{resizeChatInput();updateBusy();});
     resizeChatInput();
     nodes.input.addEventListener('focus', () => setTimeout(syncPhoneViewport, 120));
     nodes.input.addEventListener('blur', () => setTimeout(syncPhoneViewport, 120));
