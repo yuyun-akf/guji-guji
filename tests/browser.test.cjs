@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 const root = path.resolve(__dirname, '..');
+const {version} = JSON.parse(fs.readFileSync(path.join(root, 'manifest.json'), 'utf8'));
 
 test('contact setup, tutorial, memory, and legacy world album open from their normal entry points', async () => {
     const browser = await chromium.launch({ headless: true,
@@ -376,15 +377,15 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         assert.equal(downloaded.suggestedFilename(), 'note.txt');
         assert.equal(fs.readFileSync(await downloaded.path(),'utf8'),'hello');
 
-        await page.evaluate(async () => {
-            const {registerGujiVoiceProvider} = await import('/index.js?v=0.39.0');
+        await page.evaluate(async version => {
+            const {registerGujiVoiceProvider} = await import('/index.js?v=' + version);
             registerGujiVoiceProvider('fixture', {transcribe: async ({audio}) => {
                 if (!audio.startsWith('data:audio/')) throw Error('Expected audio');
                 return {text:'音频转写结果'};
             }});
             ctx.extensionSettings.gujiguji.phoneVoiceServices = {transcribe:{provider:'fixture'}};
             ctx.extensionSettings.gujiguji.phoneVoicePreferences = {autoTranscribe:true};
-        });
+        }, version);
         const wav = Buffer.alloc(44 + 8000);
         wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
         wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);

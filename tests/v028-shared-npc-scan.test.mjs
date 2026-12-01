@@ -110,7 +110,8 @@ test('regression: aliases, sex preferences and abstract labels never become stan
   ['词条07｜生活｜晨练与方言习惯','日常生活，林知远记录了方言习惯。',['方言习惯']],
   ['词条08｜工作｜社区馆开放安排','林知远提醒访客留意开放日期。',['开放日期']],
   ['词条09｜工作｜社区馆与志愿服务','志愿小组负责书架整理。',['经纪团队']],
-  ['词条31｜爱好｜个人偏好','围棋是一种休闲爱好。',['围棋']]
+  ['词条31｜爱好｜个人偏好','围棋是一种休闲爱好。',['围棋']],
+  ['词条32｜设定｜XP与偏好','亲密偏好与XP：偏爱体贴或强势的相处风格。',['强势','相处风格']]
  ]){
   assert.deepEqual(detector.npcEntryHeaderCandidates({profileEntry:true,title,content,keys,name:'test'},'林知远'),[]);
   assert.deepEqual(detector.extractNpcCandidatesFromText(content,'test','林知远'),[]);

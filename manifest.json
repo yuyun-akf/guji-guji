@@ -1,7 +1,7 @@
 {
   "display_name": "咕机 · Guji",
   "author": "GujiGuji contributors",
-  "version": "0.39.0",
+  "version": "0.39.1",
   "minimum_client_version": "1.18.0",
   "loading_order": 100,
   "js": "bootstrap.js",

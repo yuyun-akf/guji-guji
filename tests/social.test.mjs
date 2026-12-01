@@ -235,10 +235,12 @@ test('posting from Me uses shared per-story moments and keeps old primary/NPC me
     const ctx={name1:'玩家甲',characterId:0,chatId:'A',characters:[{name:'朋友'}],chatMetadata:{},saveMetadata:async()=>{}};
     const box=runtime(ctx);
     ctx.chatMetadata.st_little_phone_v1={...box.api.newData(),messages:[{text:'旧主聊天'}],contacts:[{id:'npc:a',name:'朋友丁'}],conversations:{'npc:a':{messages:[{text:'旧NPC聊天'}],friendship:{state:'friends'}}}};
-    vm.runInContext(`mounted=true;activeContactId='npc:a';nodes={momentsText:{value:'今天真开心'}};globalThis.rendered=[];renderMoments=ctx=>rendered.push(ctx.chatMetadata.st_little_phone_v1.moments.at(-1).text);`,box);
+    vm.runInContext(`mounted=true;activeContactId='npc:a';nodes={momentsText:{value:'今天真开心'}};
+        globalThis.opened=[];setScreen=screen=>opened.push(screen);`,box);
     await box.api.postMoment();
     const data=ctx.chatMetadata.st_little_phone_v1;
-    assert.equal(data.moments[0].author,'玩家甲');assert.equal(box.rendered[0],'今天真开心');
+    assert.equal(data.moments[0].author,'玩家甲');assert.equal(data.moments[0].text,'今天真开心');
+    assert.equal(box.opened[0],'discover');
     assert.equal(data.messages[0].text,'旧主聊天');assert.equal(data.conversations['npc:a'].messages[0].text,'旧NPC聊天');
     assert.equal(data.conversations['npc:a'].moments,undefined);
 });
@@ -259,7 +261,9 @@ test('moments require explicit mutual contact links between characters, not just
     const {ctx,data}=socialStory(),box=runtime(ctx);
     const api=vm.runInContext('({momentCandidates,charactersHaveContact,visibleMomentComments,contactLinkKey})',box);
     const cPost=data.moments[1],uPost=data.moments[0];
-    assert.deepEqual(Array.from(api.momentCandidates(ctx,cPost)),[],'A and roommate B cannot view C merely because both friended the user');
+    const candidates=Array.from(api.momentCandidates(ctx,cPost));
+    assert.equal(candidates.length,2);
+    assert.ok(candidates.every(id=>id.startsWith('ambient|')),'without links, only the author’s unnamed acquaintances are eligible');
     assert.deepEqual(Array.from(api.momentCandidates(ctx,uPost)),['primary','npc:b','npc:c']);
     data.contactLinks={[api.contactLinkKey('primary','npc:c')]:true};
     assert.equal(api.charactersHaveContact(ctx,'primary','npc:c'),true);
@@ -269,7 +273,8 @@ test('moments require explicit mutual contact links between characters, not just
         {id:'x2',actorId:'user',author:'玩家甲',text:'你好'}];
     assert.deepEqual(Array.from(api.visibleMomentComments(ctx,cPost,'primary'),c=>c.id),['x2']);
     data.conversations['npc:c'].friendship={state:'blocked'};
-    assert.equal(api.charactersHaveContact(ctx,'primary','npc:c'),false,'link is inactive if either person is no longer a friend');
+    assert.equal(api.charactersHaveContact(ctx,'primary','npc:c'),true,'their own link is independent of the user’s friendship');
+    assert.deepEqual(Array.from(api.momentCandidates(ctx,uPost)),['primary','npc:b']);
 });
 
 test('manually confirming and removing character contact links persists without touching chats',async()=>{
@@ -337,28 +342,31 @@ test('batch parser accepts controlled JSON and rejects unstructured responses',(
 
 test('a single request batches eligible character reactions and blocks actors without a relationship',async()=>{
     const {ctx,data}=socialStory();let calls=0;
+    const box=runtime(ctx);
+    const [ambient]=vm.runInContext('momentCandidates',box)(ctx,data.moments[1]);
     ctx.generateRaw=async()=>{calls++;return JSON.stringify({actions:[
+        {actorId:ambient,name:'街坊甲',kind:'comment',text:'今天也看到啦'},
         {actorId:'primary',kind:'comment',text:'这是什么好东西？'},
         {actorId:'npc:b',kind:'comment',text:'打个招呼'},
         {actorId:'npc:c',kind:'like'}]});};
-    const box=runtime(ctx);
     vm.runInContext(`mounted=true;root={classList:{contains:()=>false}};nodes={momentFeedback:{textContent:''}};
         render=()=>{};startBusy=()=>{busy=true;return 1};finishBusy=()=>{busy=false};`,box);
     const run=vm.runInContext('runMomentBatch',box);
     await run('m-c',false);
-    assert.equal(calls,0,'two characters lacking contact cannot receive a model call about the other');
-    data.contactLinks={'npc:c|primary':true};
-    await run('m-c',false);
     assert.equal(calls,1);
+    const beforeLink=ctx.chatMetadata.st_little_phone_v1;
+    assert.deepEqual(Array.from(beforeLink.moments[1].comments,c=>c.actorId),[ambient]);
+    assert.equal(beforeLink.moments[1].comments[0].author,'街坊甲');
+    beforeLink.contactLinks={'npc:c|primary':true};
+    await run('m-c',false);
+    assert.equal(calls,2);
     const saved=ctx.chatMetadata.st_little_phone_v1;
-    assert.ok(saved.moments[1].comments,vm.runInContext('nodes.momentFeedback.textContent',box)||'no response comment');
-    assert.equal(saved.moments[1].comments[0].actorId,'primary');
-    assert.equal(saved.moments[1].comments.some(c=>c.actorId==='npc:b'),false,'unlinked B cannot interact on C post');
-    assert.equal(saved.unreadMoments,1);
+    assert.deepEqual(Array.from(saved.moments[1].comments,c=>c.actorId),[ambient,'primary']);
+    assert.equal(saved.unreadMoments,2);
     assert.equal(saved.momentInteractionSeen.includes('m-c'),true);
     assert.equal(saved.messages[0].text,'主角旧消息');
     await run('m-user',false);
-    assert.equal(calls,2,'all reactions on one additional post share one request');
+    assert.equal(calls,3,'all reactions on one additional post share one request');
     const own=ctx.chatMetadata.st_little_phone_v1.moments[0];
     assert.equal(own.comments.length,2);
     assert.equal(own.likes[0].actorId,'npc:c');
@@ -380,7 +388,12 @@ test('characters may reply to each other only with explicit mutual contact',()=>
 test('one user comment queues one optional grouped reply request, likes remain free',async()=>{
     const {ctx,data}=socialStory();let calls=0;
     data.socialConfig={momentInteractions:true};data.momentInteractionSeen=['m-user','m-c'];
-    ctx.generateRaw=async()=>{calls++;return JSON.stringify({actions:[{actorId:'primary',kind:'reply',replyTo:ctx.chatMetadata.st_little_phone_v1.moments[1].comments[0].id,text:'看到了'}]});};
+    ctx.generateRaw=async()=>{
+        calls++;
+        const replyTo=ctx.chatMetadata.st_little_phone_v1.moments[1].comments[0].id;
+        return JSON.stringify({actions:[{actorId:'npc:c',kind:'reply',replyTo,text:'看到了'},
+            {actorId:'primary',kind:'reply',replyTo,text:'我也看到了'}]});
+    };
     data.contactLinks={'npc:c|primary':true};
     const box=runtime(ctx);
     vm.runInContext(`mounted=true;root={classList:{contains:()=>false}};nodes={momentFeedback:{textContent:''}};
@@ -394,7 +407,8 @@ test('one user comment queues one optional grouped reply request, likes remain f
     await tick();assert.equal(calls,1);
     const saved=ctx.chatMetadata.st_little_phone_v1;
     assert.equal(saved.pendingMomentReplies.length,0);
-    assert.equal(saved.moments[1].comments[2].actorId,'primary');
+    assert.equal(saved.moments[1].comments.length,3);
+    assert.equal(saved.moments[1].comments[2].actorId,'npc:c');
     assert.equal(saved.moments[1].comments[2].replyTo,saved.moments[1].comments[0].id);
     await tick();assert.equal(calls,1,'processed comments must not be charged twice');
 });
@@ -402,6 +416,7 @@ test('one user comment queues one optional grouped reply request, likes remain f
 test('autonomous post and reactions share one generation request',async()=>{
     const {ctx,data}=socialStory();let calls=0;
     data.socialConfig={moments:{mode:'fixed',days:7},momentInteractions:true};
+    data.momentInteractionSeen=['m-user','m-c'];
     data.contactLinks={'npc:b|primary':true,'npc:c|primary':true};
     ctx.generateRaw=async()=>{calls++;return JSON.stringify({post:'今天拍了张落日照',actions:[
         {actorId:'npc:b',kind:'comment',text:'这个角度真不错'},
@@ -418,6 +433,8 @@ test('autonomous post and reactions share one generation request',async()=>{
     assert.equal(created.comments.length,1);
     assert.equal(created.likes.length,1);
     assert.ok(saved.momentInteractionSeen.includes(created.id),'the scheduled interaction ticker must not charge again');
+    await vm.runInContext('tickMomentInteractions',box)();
+    assert.equal(calls,1);
 });
 
 test('new moment notifications and mutual-link settings appear in the rendered template',()=>{
@@ -434,20 +451,40 @@ test('new moment notifications and mutual-link settings appear in the rendered t
     assert.ok(html.includes('data-lp-open="discover"'),'Moments remains inside chat Discover tab');
     assert.ok(html.includes('吱付宝'));
     assert.ok(html.includes('data-lp="notification"'));
-    const cfg=vm.runInContext('socialConfig({})',box);
-    assert.equal(cfg.momentInteractions,false,'automatic paid interaction must default off');
+});
+
+test('unsaved Moments settings make neither scheduled posts nor additional reactions call the model',async()=>{
+    const {ctx,data}=socialStory();let calls=0;
+    data.socialSchedule={moments:{nextDue:Date.now()-1,cursor:0}};
+    ctx.generateRaw=async()=>{calls++;return '[SKIP]';};
+    const box=runtime(ctx);
+    const config=vm.runInContext('socialConfig',box);
+    assert.equal(config(data).moments.mode,'off');
+    assert.equal(config(data).momentInteractions,false);
+    assert.equal(config({socialConfig:{momentInteractions:true}}).momentInteractions,true);
+    assert.equal(config({socialConfig:{momentInteractions:false}}).momentInteractions,false);
+    await vm.runInContext('tickAutonomousActivity',box)();
+    await vm.runInContext('tickMomentInteractions',box)();
+    assert.equal(calls,0);
+    assert.equal(ctx.chatMetadata.st_little_phone_v1,data);
 });
 
 test('scheduled autonomous moments with zero reactions still save and create unread notifications',async()=>{
     const {ctx,data}=socialStory();
     data.socialConfig={moments:{mode:'fixed',days:7}};
     data.socialSchedule={moments:{nextDue:Date.now()-1,cursor:0}};
-    ctx.generateRaw=async()=>JSON.stringify({post:'今天阳光真好',actions:[]});
+    let prompt='';
+    ctx.generateRaw=async options=>{
+        prompt=options.systemPrompt;
+        return JSON.stringify({post:'今天阳光真好',actions:[]});
+    };
     const box=runtime(ctx);
     const tick=vm.runInContext('tickAutonomousActivity',box);
     const before=ctx.chatMetadata.st_little_phone_v1.moments.length;
     await tick();
     const now=ctx.chatMetadata.st_little_phone_v1;
+    assert.match(prompt,/ambient\|/);
+    assert.match(prompt,/"post":"正文".*"actions"/);
     assert.equal(now.moments.length,before+1);
     assert.equal(now.moments.at(-1).authorId,'primary');
     assert.equal(now.moments.at(-1).text,'今天阳光真好');

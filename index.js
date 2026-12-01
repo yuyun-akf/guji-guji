@@ -1261,7 +1261,7 @@ async function identifyAlbumPhotos(images,names,isSticker=false,ctx=context()){
 async function loadAlbumController(){
  if(albumController)return albumController;
  if(albumLoadPromise)return albumLoadPromise;
- albumLoadPromise=import('./album.js?v=0.39.0').then(mod=>{
+ albumLoadPromise=import('./album.js?v=0.39.1').then(mod=>{
   albumController=mod.createAlbumModule({context,getNodes:()=>nodes,
    sharedPhotos:()=>characterPhotos(),saveSharedPhotos:saveCharacterPhotos,
    safetyWarningDisabled:()=>context()?.extensionSettings?.[SETTINGS_KEY]?.albumSafetyWarningDisabled===true,
@@ -1283,7 +1283,7 @@ async function loadAlbumController(){
 async function loadGroupsController(){
  if(groupsController)return groupsController;
  if(groupsLoadPromise)return groupsLoadPromise;
- groupsLoadPromise=import('./groups.js?v=0.39.0').then(mod=>{
+ groupsLoadPromise=import('./groups.js?v=0.39.1').then(mod=>{
   groupsController=mod.createGroupsModule({context,getNodes:()=>nodes,readRootData,writeData,galleryPeople,
    isPhoneFriend,contactCharacter,phoneGenerate,stripModelReasoning,notifyInteraction,openSharedPost,encodeAvatarPhoto,
    stickerLibrary:()=>stickerLibrary(context()),stickerPrompt,chooseStickerCandidates,parseMessageStickers,renderLegacyPhoneSticker,
@@ -2576,7 +2576,6 @@ function readRootData(ctx) {
     };
 }
 
-const SOCIAL_DEFAULTS = {messages:{mode:'off',days:3},moments:{mode:'off',days:3},relationSync:true,phoneInPast:false,characterRequests:false,momentInteractions:true};
 function socialConfig(root) {
     const saved=root.socialConfig||{};
     return {
@@ -2585,7 +2584,7 @@ function socialConfig(root) {
         relationSync:saved.relationSync!==false,
         phoneInPast:saved.phoneInPast===true,
         characterRequests:saved.characterRequests===true,
-        momentInteractions:saved.momentInteractions!==false
+        momentInteractions:saved.momentInteractions===true
     };
 }
 function nextActivityTime(config,now=Date.now(),random=Math.random) {
@@ -4314,7 +4313,7 @@ function formatQunxingScan(ctx,result){
 async function loadWeiboController(){
  if(weiboController)return weiboController;
  if(weiboLoadPromise)return weiboLoadPromise;
- weiboLoadPromise=import('./weibo.js?v=0.39.0').then(module=>{
+ weiboLoadPromise=import('./weibo.js?v=0.39.1').then(module=>{
   weiboController=module.createWeiboModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,
    phoneGenerate:(ctx,options,data)=>phoneGenerate(ctx,{...options,task:options?.task||'weibo'},data),
@@ -4380,7 +4379,7 @@ async function loadWeiboController(){
 async function loadShoppingController(){
  if(shoppingController)return shoppingController;
  if(shoppingLoadPromise)return shoppingLoadPromise;
- shoppingLoadPromise=import('./shopping.js?v=0.39.0').then(module=>{
+ shoppingLoadPromise=import('./shopping.js?v=0.39.1').then(module=>{
   shoppingController=module.createShoppingModule({context,getNodes:()=>nodes});
   return shoppingController;
  }).catch(error=>{
@@ -4394,7 +4393,7 @@ async function loadShoppingController(){
 async function loadTakeoutController(){
  if(takeoutController)return takeoutController;
  if(takeoutLoadPromise)return takeoutLoadPromise;
- takeoutLoadPromise=import('./takeout.js?v=0.39.0').then(module=>{
+ takeoutLoadPromise=import('./takeout.js?v=0.39.1').then(module=>{
   takeoutController=module.createTakeoutModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,currentPersona,
    walletChargeOrder,walletRefundOrder,walletMoney,
@@ -4414,7 +4413,7 @@ async function loadTakeoutController(){
 async function loadPhoneMemoryController(){
  if(memoryController)return memoryController;
  if(memoryLoadPromise)return memoryLoadPromise;
- memoryLoadPromise=import('./memory.js?v=0.39.0').then(module=>{
+ memoryLoadPromise=import('./memory.js?v=0.39.1').then(module=>{
   memoryController=module.createPhoneMemoryModule({
    context,getNodes:()=>nodes,readRootData,recordError,recordActivity,
    writeData:(ctx,data)=>writeData(ctx,data,{savePhoneMemory:true}),
@@ -5999,21 +5998,17 @@ function momentCandidates(ctx,post) {
         id!==author&&(author===MOMENT_USER_ID?
          friendshipState(readData(ctx,id))==='friends':charactersHaveContact(ctx,id,author)));
     if(author===MOMENT_USER_ID)return registered;
-    // Characters have friends outside the user's saved phone contacts.
+    // Include established friends outside the phonebook before inventing acquaintances.
     const name=roleFriendName(ctx,author),known=roleFriendsOf(ctx,author);
     const guest=known.custom.slice(0,12).map((_,i)=>roleFriendActorId('rolefriend',name,i));
     const knownOutsideContacts=known.known.flatMap((personName,i)=>
         galleryPeople(ctx).some(p=>p.name===personName)?[]:[roleFriendActorId('roleknown',name,i)]);
-    const ambient=[0,1].map(i=>roleFriendActorId('ambient',name,i));
-    return [...new Set([...registered,...knownOutsideContacts,...guest,...ambient])];
+    const knownActors=[...new Set([...registered,...knownOutsideContacts,...guest])];
+    return knownActors.length?knownActors:[0,1].map(i=>roleFriendActorId('ambient',name,i));
 }
 function momentBatchActors(ctx,post,replyComments=[]) {
     const eligible=momentCandidates(ctx,post);
-    if(!replyComments.length){
-        const ambient=eligible.filter(id=>id.startsWith('ambient|'));
-        const others=eligible.filter(id=>!id.startsWith('ambient|'));
-        return [...others.slice(0,3),...ambient.slice(0,Math.max(0,4-Math.min(3,others.length)))].slice(0,4);
-    }
+    if(!replyComments.length)return eligible.slice(0,4);
     const author=momentAuthorId(ctx,post);
     const requested=replyComments.map(comment=>
         (post.comments||[]).find(old=>old.id===comment.replyTo))
@@ -6053,7 +6048,8 @@ function momentBatchTask(ctx,post,actors,{writePost=false,replyComments=[]}={}){
   '固定角色身份、职业、年龄、关系与时间线必须服从已知设定。只能回忆实际参与或有合理信息来源的事件，不为接梗编造同学、同事、摄影者等共同经历。',
   '事件与因果符合现实及剧情逻辑；幽默程度由人物性格和语境决定，不强迫所有角色活泼接梗。信息不足时只回应可见内容或点赞。',
   '仅可使用以下 actorId：'+actors.join('、')+'。每名角色可以连续说不止一句，但评论应有真实对话逻辑，可自然回应已有评论，不要机械刷屏。',
-  '按角色关系和语境自然生成评论或回复，没有最低评论条数；不要为了凑数重复发言。',
+  writePost?'请为新动态附上符合角色关系和语境的评论，可同时生成点赞；如果确实没有人会评论，可以只发布动态。':
+   '按角色关系和语境自然生成评论或回复，没有最低评论条数；不要为了凑数重复发言。',
   '可以在同一次输出中加入多个点赞。likeCount 是合理的累计点赞人数（非角色名单），要符合作者生活圈和可见范围，不能凭空设定网红级热度。',
   '仅返回一个 JSON 对象：'+(writePost?'{"post":"正文",':'{')+'"likeCount":7,"actions":[{"actorId":"角色ID","name":"仅临时熟人填写姓名","kind":"comment","text":"自然评论"},'+
    '{"actorId":"角色ID","kind":"reply","replyTo":"前面可见评论ID","text":"自然回复"},'+
@@ -9269,11 +9265,12 @@ function makeUI() {
         <label>朋友圈动态<select data-lp="autoMomentsMode"><option value="off">关闭</option><option value="fixed">固定周期</option><option value="random">指定天数内随机一次</option></select></label>
         <label>间隔（天）<input data-lp="autoMomentsDays" type="number" min="0.04" max="30" step="0.5" value="3" /></label>
       </div>
+      <p>生成角色朋友圈时，动态正文和评论共用一次模型请求。</p>
       <div class="lp-autonomy-divider"></div>
       <label class="lp-checkline"><input data-lp="relationAutoSync" type="checkbox" checked /> 根据正文同步好友关系和申请</label>
       <label class="lp-checkline"><input data-lp="phoneInPast" type="checkbox" /> 小手机时间早于主线：暂停关系同步及正文记忆读取</label>
       <label class="lp-checkline"><input data-lp="characterRequests" type="checkbox" /> 交换联系方式后，允许角色自主决定是否申请好友（额外消耗一次模型请求）</label>
-      <label class="lp-checkline"><input data-lp="momentInteractions" type="checkbox" /> 新朋友圈自动生成最多四位角色的互动（每条一次模型请求；你发表评论需要角色回复时另请求一次；默认关闭；角色须符合联系方式条件）</label>
+      <label class="lp-checkline"><input data-lp="momentInteractions" type="checkbox" /> 为新动态自动补互动（默认关闭，每条最多四位。玩家发表评论后，角色回复另用一次模型请求）</label>
       <div class="lp-autonomy-status" data-lp="autonomyStatus"></div>
       <div class="lp-autonomy-buttons">
         <button data-lp="saveAutonomy" type="button">保存活动设置</button>
@@ -9645,7 +9642,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕机 · v0.39.0</p>
+          <p class="lp-settings-hint">咕机 · v0.39.1</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">
