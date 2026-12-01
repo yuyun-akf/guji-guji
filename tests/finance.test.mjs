@@ -181,7 +181,12 @@ test('mainline detection only accepts completed character payment statements',()
     assert.equal(paid.amountCents,20000);
     const gift=detectMainlinePayment({mes:'我给你发了66.66元红包。',is_user:false},8);
     assert.equal(gift?.amountCents,6666);
-    for(const body of ['我想给你转两百块','等会给你转账200','如果我给你转账200呢','我还没给你转账200','可能给你转账200','你刚说我给你转账200']){
+    for(const body of ['“我给你转账50，你查一下。”','我给你转了50，你收到了吗？']){
+        assert.equal(detectMainlinePayment({mes:body,is_user:false},7)?.amountCents,5000,body);
+    }
+    for(const body of ['我想给你转两百块','等会给你转账200','如果我给你转账200呢','我还没给你转账200',
+        '可能给你转账200','你刚说我给你转账200','你刚刚对我说：“我给你转了50。”','你刚说：\n“我给你转了50。”',
+        '听说有人给你转账50','> 我给你转账50','我给你转账50？','“我给你转账50”吗','我给你转账50，可以吗？']){
         assert.equal(detectMainlinePayment({mes:body,is_user:false},7),null,body);
     }
     assert.equal(detectMainlinePayment({mes:'我给你转了200元',is_user:true},7),null);
@@ -189,7 +194,7 @@ test('mainline detection only accepts completed character payment statements',()
 test('edited mainline transfer is invalidated and accepted money is reversed',async()=>{
     const ctx={characterId:0,groupId:null,chatId:'room1',name1:'面具甲',
         characters:[{name:'林知远',avatar:'char.png'}],
-        chat:[{mes:'我给你转了200元',is_user:false}],
+        chat:[{mes:'我给你转了200元',is_user:false},{mes:'你刚说我给你转账50',is_user:false}],
         chatMetadata:{st_little_phone_v1:story()},
         saveMetadata:async()=>{},
         setExtensionPrompt:()=>{}};

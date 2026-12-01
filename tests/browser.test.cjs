@@ -300,22 +300,26 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
                 return route.fulfill({ path: path.join(root, file) });
             if (file) return route.fulfill({ status: 404 });
             return route.fulfill({ contentType: 'text/html', body:
-                '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="extensionsMenu"></div>' });
+                '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>input[type="file"]{display:none}</style><link rel="stylesheet" href="/style.css"><div id="extensionsMenu"></div>' });
         });
         await page.goto('http://guji.test/');
-        await page.evaluate(async () => {
+        await page.evaluate(async version => {
             window.calls = 0;
             window.ctx = {
                 characterId: 0, chatId: 'story-a', name1: '访客', characters: [{ name: '角色甲', avatar: 'a.png', data: {} }],
                 powerUserSettings: { persona: 'mask-a' }, chat: [],
-                extensionSettings: { gujiguji: { lock: { enabled: false } } },
+                extensionSettings: { gujiguji: { lock: { enabled: false }, theme: { palette: 'concept-violet' },
+                    phoneVoicePreferences: { autoTranscribe: true } } },
                 saveMetadata: async () => {}, saveSettingsDebounced() {},
                 generateRaw: async () => {
                     window.calls++;
                     return window.groupReply ?? '收到［灯光下的窗户］';
                 },
                 chatMetadata: { st_little_phone_v1: { version: 1, storyTime: '2026-11-11T12:00',
-                    friendship: { state: 'friends' }, messages: [{ id: 'old', from: 'character', text: '你好' }],
+                    friendship: { state: 'friends' }, messages: [{ id: 'old', from: 'character', text: '你好' },
+                        { id: 'transfer', from: 'character', text: '[转账]', paymentId: 'mainline-transfer' }],
+                    wallet: { transfers: [{ id: 'mainline-transfer', kind: 'transfer', from: 'contact', contactId: 'primary',
+                        amountCents: 5000, status: 'invalidated', origin: 'mainline' }] },
                     contacts: [{ id: 'npc:a', name: '同伴乙', description: '同事' }],
                     conversations: { 'npc:a': { friendship: { state: 'friends' }, messages: [] } },
                     groupChats: [{ id: 'g', name: '读书群', members: ['primary', 'npc:a'], messages: [] }]
@@ -323,15 +327,46 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
             };
             window.SillyTavern = { getContext: () => window.ctx };
             await (await import('/bootstrap.js')).onActivate();
-        });
+            const { registerGujiVoiceProvider } = await import('/index.js?v=' + version);
+            registerGujiVoiceProvider('fixture', { transcribe: async ({ audio }) => {
+                if (!audio.startsWith('data:audio/')) throw Error('Expected audio');
+                return { text: '音频转写结果' };
+            }});
+        }, version);
         const control = key => page.locator('[data-lp="' + key + '"]');
         const screen = key => page.locator('[data-lp-screen="' + key + '"]');
         const tool = key => screen('chat').locator('[data-chat-tool="' + key + '"]');
         const groupAction = key => screen('groups').locator('[data-group-action="' + key + '"]');
         const more = async key => { await tool('more').tap(); await tool(key).tap(); };
+        const assertAligned = async fields => {
+            const boxes = await fields.evaluateAll(elements => elements.map(el => el.getBoundingClientRect().toJSON()));
+            assert.ok(boxes.length > 1);
+            assert.ok(boxes.every(({left, right}) => left === boxes[0].left && right === boxes[0].right && right <= 360));
+            return boxes;
+        };
         await page.locator('.gujiguji-wand-button').tap();
+        await screen('home').locator('[data-lp-open="settings"]').tap();
+        await screen('settings').locator('[data-settings-nav="voice"]').tap();
+        const voice = control('voiceProviders');
+        const controls = await assertAligned(voice.locator('select, input'));
+        assert.equal(controls.length, 6);
+        assert.ok(controls.every(({height}) => height === 44));
+        assert.equal(await control('voiceSaveServices').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(95, 80, 138)');
+        assert.equal(await voice.locator('.lp-media-select').first().evaluate(el => getComputedStyle(el, '::after').borderRightColor),
+            'rgb(95, 80, 138)');
+        await voice.locator('[data-voice-provider="transcribe"]').selectOption('fixture');
+        await voice.locator('[data-voice-model="transcribe"]').fill('fixture-model');
+        await voice.locator('[data-voice-endpoint="transcribe"]').fill('https://voice.example.test');
+        await control('voiceSaveServices').tap();
+        assert.deepEqual(await page.evaluate(() => ctx.extensionSettings.gujiguji.phoneVoiceServices.transcribe),
+            { provider: 'fixture', model: 'fixture-model', endpoint: 'https://voice.example.test' });
+        await control('back').tap();
+        await control('back').tap();
         await screen('home').locator('[data-lp-open="chatList"]').tap();
         await control('recentChats').getByText('角色甲', { exact: true }).tap();
+        const invalidated = screen('chat').locator('.lp-payment-card').filter({ hasText: '¥50.00' });
+        await invalidated.getByText('原正文记录已不匹配', { exact: true }).waitFor();
+        assert.equal(await invalidated.getAttribute('data-payment-open'), null);
         await control('input').fill('到了［桌上一杯茶］［窗边的书］');
         assert.equal(await control('send').innerText(), '发送');
         await control('send').tap();
@@ -363,12 +398,17 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         await control('back').tap();
 
         await more('files');
+        const files = control('libraryFiles');
+        await assertAligned(files.locator('.lp-library-picker, input[type="text"], textarea, button'));
+        assert.equal(await control('libraryFileSend').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(95, 80, 138)');
         await control('libraryFileName').fill('清单.pdf');
         await control('libraryFileDescription').fill('周末的采购清单');
         await control('libraryFileSend').tap();
         await screen('chat').getByText('清单.pdf', { exact: true }).waitFor();
         await more('files');
-        await control('libraryFileInput').setInputFiles({name:'note.txt',mimeType:'text/plain',buffer:Buffer.from('hello')});
+        const chooser = page.waitForEvent('filechooser');
+        await control('libraryFileInput').tap();
+        await (await chooser).setFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: Buffer.from('hello') });
         const attachment = screen('chat').locator('.lp-file-message').filter({ hasText: 'note.txt' });
         await attachment.waitFor();
         const download = page.waitForEvent('download');
@@ -377,15 +417,6 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         assert.equal(downloaded.suggestedFilename(), 'note.txt');
         assert.equal(fs.readFileSync(await downloaded.path(),'utf8'),'hello');
 
-        await page.evaluate(async version => {
-            const {registerGujiVoiceProvider} = await import('/index.js?v=' + version);
-            registerGujiVoiceProvider('fixture', {transcribe: async ({audio}) => {
-                if (!audio.startsWith('data:audio/')) throw Error('Expected audio');
-                return {text:'音频转写结果'};
-            }});
-            ctx.extensionSettings.gujiguji.phoneVoiceServices = {transcribe:{provider:'fixture'}};
-            ctx.extensionSettings.gujiguji.phoneVoicePreferences = {autoTranscribe:true};
-        }, version);
         const wav = Buffer.alloc(44 + 8000);
         wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);
         wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);

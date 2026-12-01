@@ -1261,7 +1261,7 @@ async function identifyAlbumPhotos(images,names,isSticker=false,ctx=context()){
 async function loadAlbumController(){
  if(albumController)return albumController;
  if(albumLoadPromise)return albumLoadPromise;
- albumLoadPromise=import('./album.js?v=0.39.1').then(mod=>{
+ albumLoadPromise=import('./album.js?v=0.39.2').then(mod=>{
   albumController=mod.createAlbumModule({context,getNodes:()=>nodes,
    sharedPhotos:()=>characterPhotos(),saveSharedPhotos:saveCharacterPhotos,
    safetyWarningDisabled:()=>context()?.extensionSettings?.[SETTINGS_KEY]?.albumSafetyWarningDisabled===true,
@@ -1283,7 +1283,7 @@ async function loadAlbumController(){
 async function loadGroupsController(){
  if(groupsController)return groupsController;
  if(groupsLoadPromise)return groupsLoadPromise;
- groupsLoadPromise=import('./groups.js?v=0.39.1').then(mod=>{
+ groupsLoadPromise=import('./groups.js?v=0.39.2').then(mod=>{
   groupsController=mod.createGroupsModule({context,getNodes:()=>nodes,readRootData,writeData,galleryPeople,
    isPhoneFriend,contactCharacter,phoneGenerate,stripModelReasoning,notifyInteraction,openSharedPost,encodeAvatarPhoto,
    stickerLibrary:()=>stickerLibrary(context()),stickerPrompt,chooseStickerCandidates,parseMessageStickers,renderLegacyPhoneSticker,
@@ -3109,13 +3109,16 @@ function detectMainlinePayment(message,index) {
     const raw=stripModelReasoning(messageText(message));
     if(!raw||raw.length>18000)return null;
     const amount='(\\d{1,9}(?:\\.\\d{1,2})?|[零〇一二两三四五六七八九十百千万]{1,14})';
-    const clauses=raw.split(/[。！？!?\n；;]/).map(s=>s.trim()).filter(Boolean);
-    for(const clause of clauses){
-        if(clause.length>400)continue;
+    const prose=raw.replace(/([：:])[ \t]*\n[ \t]*(?=[“‘"'「『])/g,'$1');
+    const clauses=prose.match(/[^。！？!?\n；;]+[。！？!?]?/g)||[];
+    const reporting=/(?:你(?:刚刚?|方才|之前|前面|先前|曾经|昨天)?(?:跟我|对我)?(?:说|讲|提到|问)|听说|转述|复述|引用)/;
+    for(const sentence of clauses){
+        const clause=sentence.trim();
+        if(clause.length>400||clause.startsWith('>'))continue;
         // Explicitly completed action only; suggestions, quoted hypotheticals
         // and plans never create money. Do not inspect user messages.
         if(/(?:没|没有|未|尚未|还没|不会|不想|打算|准备|计划|考虑|要不要|如果|假如|等会|等下|明天|下次|以后|可以|可能).{0,14}(?:给你|向你|转账|转了|发红包)/.test(clause))continue;
-        if(/(?:假设|比如|例如|梦见|做梦|演戏|截图|消息记录|提到|说过|问你|你说|如果)/.test(clause.slice(0,65)))continue;
+        if(/(?:假设|比如|例如|梦见|做梦|演戏|截图|消息记录|提到|说过|问你|如果)/.test(clause.slice(0,65)))continue;
         if(!/(?:给你|向你|转给你)/.test(clause))continue;
         const patterns=[
             {kind:'transfer',regex:new RegExp('(?:给你|向你|转给你)(?:刚刚|已经|刚才)?(?:转了|转账(?:了)?|转过去(?:了)?|打了|打款(?:了)?)(?:一笔)?\\s*[¥￥]?' +amount+'\\s*(?:块钱|块|元)?')},
@@ -3125,6 +3128,9 @@ function detectMainlinePayment(message,index) {
         for(const pattern of patterns){
             const match=pattern.regex.exec(clause);
             if(!match)continue;
+            if(reporting.test(clause.slice(0,match.index)))continue;
+            const suffix=clause.slice(match.index+match[0].length);
+            if(/^(?:[”’"」』\s]*[吗么呢？?]|\s*[，,]\s*(?:可以吗|行吗|好不好|行不行|怎么样))/.test(suffix))continue;
             const amountCents=mainlineAmountCents(match[1]);
             if(!amountCents)continue;
             const hash=phoneStableHash(raw+':'+(message.swipe_id??'0'));
@@ -3366,7 +3372,7 @@ function walletInvalidateMainlinePayment(data,payment) {
     }
     payment.status='invalidated';
     walletEvent(data,{id:'evt:'+payment.id+':invalidated',type:'payment.invalidated',
-        detail:'原剧情消息已更改 · '+payment.kind+' ¥'+walletMoney(payment.amountCents),
+        detail:'原正文记录已不匹配 · '+walletTransferLabel(payment)+' ¥'+walletMoney(payment.amountCents),
         origin:'mainline',reference:payment.id});
     return true;
 }
@@ -4313,7 +4319,7 @@ function formatQunxingScan(ctx,result){
 async function loadWeiboController(){
  if(weiboController)return weiboController;
  if(weiboLoadPromise)return weiboLoadPromise;
- weiboLoadPromise=import('./weibo.js?v=0.39.1').then(module=>{
+ weiboLoadPromise=import('./weibo.js?v=0.39.2').then(module=>{
   weiboController=module.createWeiboModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,
    phoneGenerate:(ctx,options,data)=>phoneGenerate(ctx,{...options,task:options?.task||'weibo'},data),
@@ -4379,7 +4385,7 @@ async function loadWeiboController(){
 async function loadShoppingController(){
  if(shoppingController)return shoppingController;
  if(shoppingLoadPromise)return shoppingLoadPromise;
- shoppingLoadPromise=import('./shopping.js?v=0.39.1').then(module=>{
+ shoppingLoadPromise=import('./shopping.js?v=0.39.2').then(module=>{
   shoppingController=module.createShoppingModule({context,getNodes:()=>nodes});
   return shoppingController;
  }).catch(error=>{
@@ -4393,7 +4399,7 @@ async function loadShoppingController(){
 async function loadTakeoutController(){
  if(takeoutController)return takeoutController;
  if(takeoutLoadPromise)return takeoutLoadPromise;
- takeoutLoadPromise=import('./takeout.js?v=0.39.1').then(module=>{
+ takeoutLoadPromise=import('./takeout.js?v=0.39.2').then(module=>{
   takeoutController=module.createTakeoutModule({
    context,getNodes:()=>nodes,readRootData,writeData,readData,currentPersona,
    walletChargeOrder,walletRefundOrder,walletMoney,
@@ -4413,7 +4419,7 @@ async function loadTakeoutController(){
 async function loadPhoneMemoryController(){
  if(memoryController)return memoryController;
  if(memoryLoadPromise)return memoryLoadPromise;
- memoryLoadPromise=import('./memory.js?v=0.39.1').then(module=>{
+ memoryLoadPromise=import('./memory.js?v=0.39.2').then(module=>{
   memoryController=module.createPhoneMemoryModule({
    context,getNodes:()=>nodes,readRootData,recordError,recordActivity,
    writeData:(ctx,data)=>writeData(ctx,data,{savePhoneMemory:true}),
@@ -7963,7 +7969,8 @@ function walletRenderCard(transfer,receipt=false) {
   const hint=document.createElement('span');hint.textContent=redpacket?'点击拆红包':'点击收款';
   foot.append(hint);
  }else{
-  const status=document.createElement('span');status.textContent=statusLabel;
+  const status=document.createElement('span');
+  status.textContent=transfer.origin==='mainline'&&transfer.status==='invalidated'?'原正文记录已不匹配':statusLabel;
   foot.append(status);
  }
  card.append(foot);
@@ -9476,12 +9483,27 @@ function makeUI() {
         <section class="lp-screen lp-chatlist" data-lp-screen="chatLibrary" aria-label="聊天收藏与文件" hidden>
           <div class="lp-list-body lp-chat-library">
             <div class="lp-library-files" data-lp="libraryFiles" hidden>
-              <label>选择真实文件（最多 1 MB）<input type="file" data-lp="libraryFileInput" /></label>
-              <label>发送音频为语音（最多 2 MB）<input type="file" accept="audio/*" data-lp="libraryAudioInput" /></label>
-              <h3>虚拟文件</h3>
-              <label>文件名称<input data-lp="libraryFileName" maxlength="160" placeholder="例如 行程表.pdf" /></label>
-              <label>文件描述<textarea data-lp="libraryFileDescription" maxlength="1000" rows="3"></textarea></label>
-              <button type="button" data-lp="libraryFileSend">发送虚拟文件</button>
+              <section class="lp-media-form-card" aria-labelledby="guji-device-files-title">
+                <h3 id="guji-device-files-title">从设备发送</h3>
+                <label class="lp-library-picker">
+                  <span class="lp-library-picker-icon" aria-hidden="true">▤</span>
+                  <span><strong>选择真实文件</strong><small>最大 1 MB · 作为附件发送</small></span>
+                  <span class="lp-library-picker-arrow" aria-hidden="true">›</span>
+                  <input type="file" data-lp="libraryFileInput" />
+                </label>
+                <label class="lp-library-picker">
+                  <span class="lp-library-picker-icon lp-library-picker-audio" aria-hidden="true">♪</span>
+                  <span><strong>发送音频为语音</strong><small>最大 2 MB · 作为语音消息发送</small></span>
+                  <span class="lp-library-picker-arrow" aria-hidden="true">›</span>
+                  <input type="file" accept="audio/*" data-lp="libraryAudioInput" />
+                </label>
+              </section>
+              <section class="lp-media-form-card" aria-labelledby="guji-virtual-file-title">
+                <h3 id="guji-virtual-file-title">虚拟文件</h3>
+                <label class="lp-media-field">文件名称<input type="text" data-lp="libraryFileName" maxlength="160" placeholder="例如 行程表.pdf" /></label>
+                <label class="lp-media-field">文件描述<textarea data-lp="libraryFileDescription" maxlength="1000" rows="3" placeholder="写下文件内容或用途"></textarea></label>
+                <button type="button" class="lp-media-form-action" data-lp="libraryFileSend">发送虚拟文件</button>
+              </section>
             </div>
             <div data-lp="libraryEntries"></div>
           </div>
@@ -9544,18 +9566,21 @@ function makeUI() {
           <h3>打开方式</h3>
           <label class="lp-entry-option"><input type="checkbox" data-lp="floatingLauncher" /> 显示悬浮按钮</label>
           </div>
-          <div class="lp-settings-category" data-settings-category="voice" data-lp="voiceProviders" hidden>
-            <h2>语音服务</h2>
-            <p class="lp-settings-hint">虚拟语音自带文字。安装并注册服务商后，可把文字或音频发送给对应服务进行合成或转写。</p>
-            <h3>文本转语音（TTS）</h3>
-            <label class="lp-field">服务商<select data-voice-provider="synthesize"></select></label>
-            <label class="lp-field">模型<input type="text" data-voice-model="synthesize" /></label>
-            <label class="lp-field">服务端点<input type="url" data-voice-endpoint="synthesize" /></label>
-            <h3>语音转文字（STT）</h3>
-            <label class="lp-field">服务商<select data-voice-provider="transcribe"></select></label>
-            <label class="lp-field">模型<input type="text" data-voice-model="transcribe" /></label>
-            <label class="lp-field">服务端点<input type="url" data-voice-endpoint="transcribe" /></label>
-            <button type="button" class="lp-settings-link" data-lp="voiceSaveServices">保存语音服务</button>
+          <div class="lp-settings-category lp-voice-services" data-settings-category="voice" data-lp="voiceProviders" hidden>
+            <p class="lp-settings-hint">安装并注册服务商后，可发送文字或音频进行合成与转写。虚拟语音自带文字。</p>
+            <section class="lp-media-form-card" aria-labelledby="guji-tts-title">
+              <h3 id="guji-tts-title">文本转语音 <small>TTS</small></h3>
+              <label class="lp-media-field lp-media-select">服务商<select data-voice-provider="synthesize"></select></label>
+              <label class="lp-media-field">模型<input type="text" data-voice-model="synthesize" placeholder="使用服务商默认模型" /></label>
+              <label class="lp-media-field">服务端点<input type="url" data-voice-endpoint="synthesize" placeholder="选填 · https://…" spellcheck="false" /></label>
+            </section>
+            <section class="lp-media-form-card" aria-labelledby="guji-stt-title">
+              <h3 id="guji-stt-title">语音转文字 <small>STT</small></h3>
+              <label class="lp-media-field lp-media-select">服务商<select data-voice-provider="transcribe"></select></label>
+              <label class="lp-media-field">模型<input type="text" data-voice-model="transcribe" placeholder="使用服务商默认模型" /></label>
+              <label class="lp-media-field">服务端点<input type="url" data-voice-endpoint="transcribe" placeholder="选填 · https://…" spellcheck="false" /></label>
+            </section>
+            <button type="button" class="lp-media-form-action" data-lp="voiceSaveServices">保存语音服务</button>
           </div>
           <div class="lp-settings-category" data-settings-category="api" hidden>
           <h2>API 连接</h2>
@@ -9642,7 +9667,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕机 · v0.39.1</p>
+          <p class="lp-settings-hint">咕机 · v0.39.2</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">
