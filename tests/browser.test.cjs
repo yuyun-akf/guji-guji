@@ -480,3 +480,96 @@ test('mobile chat sends independent photos and voice, then forwards a favorite a
         await browser.close();
     }
 });
+
+test('Qunxing account editors select scanned and manual identity knowers and reopen old names', async () => {
+    const browser = await chromium.launch({ headless: true,
+        ...(process.env.GUJI_BROWSER_PATH ? { executablePath: process.env.GUJI_BROWSER_PATH } : {}) });
+    try {
+        const page = await browser.newPage({ viewport: { width: 360, height: 800 }, isMobile: true,
+            hasTouch: true, reducedMotion: 'reduce' });
+        page.setDefaultTimeout(5000);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.route('http://guji.test/**', route => {
+            const file = new URL(route.request().url()).pathname.slice(1);
+            if (['bootstrap.js', 'index.js', 'weibo.js', 'memory.js', 'style.css'].includes(file)) {
+                return route.fulfill({ path: path.join(root, file) });
+            }
+            if (file) return route.fulfill({ status: 404 });
+            return route.fulfill({ contentType: 'text/html', body:
+                '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="extensionsMenu"></div>' });
+        });
+        await page.goto('http://guji.test/');
+        await page.evaluate(async () => {
+            window.ctx = {
+                characterId: 0, chatId: 'story-a', name1: '玩家', chat: [],
+                characters: [{ name: '角色甲', avatar: 'role.png', data: {} }],
+                powerUserSettings: { persona: 'persona-a' },
+                extensionSettings: { gujiguji: { lock: { enabled: false }, npcRoleScanCatalog: {
+                    'avatar:role.png:name:角色甲': { version: 2, candidates: [{ name: '周明' }, { name: '顾川' }] },
+                    'avatar:other.png:name:角色乙': { version: 2, candidates: [{ name: '宋乔' }] },
+                } } },
+                saveMetadata: async () => {}, saveSettingsDebounced() {},
+                chatMetadata: { st_little_phone_v1: { version: 1, qunxing: {
+                    generated: { attempted: { world: true } },
+                    accounts: [{ id: 'legacy', source: 'manual', name: '旧账号', handle: 'legacy', followers: 20,
+                        subject: { type: 'primary', name: '角色甲' }, identityVisibility: 'private',
+                        identityKnownTo: '周明，余音' }],
+                } } },
+            };
+            window.SillyTavern = { getContext: () => window.ctx };
+            await (await import('/bootstrap.js')).onActivate();
+        });
+        const me = page.locator('[data-lp="weiboMe"]');
+        const picker = me.getByRole('group', { name: '指定知情者' });
+        const named = name => picker.getByRole('checkbox', { name, exact: true });
+        const manual = picker.getByRole('textbox', { name: '手动输入知情者姓名' });
+        const edit = me.locator('[data-wb-action="editAccount"][data-wb-post="legacy"]');
+        const save = me.getByRole('button', { name: '保存群星账号', exact: true });
+
+        await page.locator('.gujiguji-wand-button').tap();
+        await page.locator('[data-lp-screen="home"] [data-lp-open="weibo"]').tap();
+        await page.locator('[data-weibo-tab="me"]').tap();
+        await me.getByRole('button', { name: /群星设置/ }).tap();
+        await me.getByRole('button', { name: /管理群星账号/ }).tap();
+        await edit.tap();
+        await named('周明').waitFor();
+        assert.equal(await named('周明').isChecked(), true);
+        assert.equal(await named('余音').isChecked(), true);
+        assert.equal(await named('顾川').isChecked(), false);
+        assert.equal(await named('宋乔').count(), 0);
+        await named('周明').uncheck();
+        await named('顾川').check();
+        await manual.fill('秦舟、顾川');
+        await picker.getByRole('button', { name: '添加', exact: true }).tap();
+        assert.equal(await named('秦舟').isChecked(), true);
+        assert.equal(await named('顾川').count(), 1);
+        assert.equal(await picker.getByRole('status').innerText(), '已选 3 人');
+        await manual.fill('孟晓');
+        await save.tap();
+        await edit.tap();
+        assert.equal(await named('周明').isChecked(), false);
+        for (const name of ['余音', '顾川', '秦舟', '孟晓']) assert.equal(await named(name).isChecked(), true);
+        await page.locator('[data-lp="back"]').tap();
+        await me.locator('[data-wb-action="openAccount"][data-wb-post="legacy"]').tap();
+        const profile = page.locator('[data-lp="weiboDetail"]');
+        await profile.getByText('旧账号', { exact: true }).waitFor();
+        assert.doesNotMatch(await profile.innerText(), /余音|顾川|秦舟|孟晓/);
+
+        await page.evaluate(() => { ctx.extensionSettings.gujiguji.npcRoleScanCatalog = {}; });
+        await page.locator('[data-lp="back"]').tap();
+        await me.getByText('手动新建账号', { exact: true }).tap();
+        await picker.getByText('暂无已读取的 NPC，可手动添加姓名。').waitFor();
+        await me.locator('[data-wb-field="accountName"]').fill('私人新账号');
+        await manual.fill('罗青');
+        await manual.press('Enter');
+        assert.equal(await named('罗青').isChecked(), true);
+        await save.tap();
+        const managed = me.locator('.lp-wb-managed-account').filter({ hasText: '私人新账号' });
+        await managed.getByRole('button', { name: '编辑' }).tap();
+        assert.equal(await named('罗青').isChecked(), true);
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
+});

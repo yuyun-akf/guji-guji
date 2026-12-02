@@ -78,7 +78,8 @@ export function createWeiboModule(api) {
  };
  // Bind accounts to a named person across story saves or an independent organization.
  const subjectChoices=(extraNames=[])=>{
-  const people=Array.isArray(api.accountSubjects?.())?api.accountSubjects():[];
+  const subjects=api.accountSubjects?.();
+  const people=Array.isArray(subjects)?subjects:[];
   const primary=people.find(p=>p?.id==='primary')||{name:api.selectedCharacter?.(context())?.name||'当前主角色'};
   const result=[{value:'primary',type:'primary',name:primary.name,label:primary.name+'（主角色）'}];
   const seen=new Set([String(primary.name).trim().toLocaleLowerCase()]);
@@ -917,6 +918,63 @@ export function createWeiboModule(api) {
   row.append(input);parent.append(row);return input;
  };
 
+ function identityKnowerNames(value){
+  const names=[],seen=new Set();
+  for(const part of String(value||'').split(/[、，,；;\r\n]+/)){
+   const name=part.trim(),key=name.toLocaleLowerCase();
+   if(!name||seen.has(key))continue;
+   seen.add(key);names.push(name);
+  }
+  return names;
+ }
+ function renderIdentityKnowers(parent,saved){
+  const picker=el('fieldset','lp-wb-knower-picker');
+  const list=el('div','lp-wb-knower-options');
+  const empty=el('p','lp-wb-bind-note','暂无已读取的 NPC，可手动添加姓名。');
+  const value=el('input');value.type='hidden';value.dataset.wbField='accountIdentityKnownTo';
+  const count=el('span','lp-wb-knower-count');count.setAttribute('role','status');
+  const choices=new Map();
+  const addChoice=(name,checked=false)=>{
+   const key=name.toLocaleLowerCase();
+   let choice=choices.get(key);
+   if(!choice){
+    choice=el('input');choice.type='checkbox';choice.value=name;
+    const row=el('label','lp-wb-knower-option');row.append(choice,el('span','',name));
+    choices.set(key,choice);list.append(row);
+   }
+   if(checked)choice.checked=true;
+  };
+  const update=()=>{
+   const selected=[...choices.values()].filter(choice=>choice.checked).map(choice=>choice.value);
+   value.value=selected.join('、');
+   count.textContent='已选 '+selected.length+' 人';
+   empty.hidden=choices.size>0;
+  };
+  for(const name of identityKnowerNames(saved))addChoice(name,true);
+  for(const person of subjectChoices())if(person.type==='npc')addChoice(person.name);
+  list.addEventListener('change',update);
+
+  const manual=el('div','lp-wb-knower-manual'),input=el('input');
+  input.type='text';input.placeholder='手动输入姓名';input.dataset.wbField='accountIdentityKnowerDraft';
+  input.setAttribute('aria-label','手动输入知情者姓名');
+  const button=el('button','','添加');button.type='button';button.disabled=true;
+  input.addEventListener('input',()=>{button.disabled=!identityKnowerNames(input.value).length;});
+  const add=()=>{
+   const before=choices.size;
+   for(const name of identityKnowerNames(input.value))addChoice(name,true);
+   input.value='';button.disabled=true;update();
+   if(choices.size>before)list.scrollTop=list.scrollHeight;
+  };
+  button.addEventListener('click',add);
+  input.addEventListener('keydown',event=>{
+   if(event.key==='Enter'&&!event.isComposing){event.preventDefault();if(!button.disabled)add();}
+  });
+  manual.append(input,button);
+  picker.append(el('legend','','指定知情者'),el('p','lp-wb-bind-note','选填，仅用于内部剧情。可勾选已读取的 NPC。'),
+   list,empty,manual,count,value);
+  update();parent.append(picker);
+ }
+
  function followerField(parent,label,name,count){
    const parts=followerParts(count);
    const row=el('div','lp-wb-field');row.append(el('span','',label));
@@ -979,7 +1037,7 @@ export function createWeiboModule(api) {
     ['private','不公开：私人小号'],
     ['limited','仅指定知情者知晓']
    ]);
-   field(form,'指定知情者（可选，仅用于内部剧情）','accountIdentityKnownTo',active.identityKnownTo||'');
+   renderIdentityKnowers(form,active.identityKnownTo);
    form.append(el('small','lp-wb-bind-note','同一人物可绑定多个独立账号；私人小号不会自动暴露与其他账号的关联。'));
    followerField(form,'粉丝数量','accountFollowers',active.followers||0);
    const extraFields=[['accountFollowing','关注数量（选填）',active.followingCount],
@@ -1929,6 +1987,7 @@ if(type==='settingsSection'){
    const mode=v('accountOperatorMode')?.value||'self';
    const operatorName=clean(v('accountOperatorName')?.value,70);
    const visibility=v('accountIdentityVisibility')?.value||'public';
+   const identityKnownTo=identityKnowerNames([v('accountIdentityKnownTo')?.value,v('accountIdentityKnowerDraft')?.value].join('、')).join('、');
    if(mode==='other'&&!operatorName){feedback('请填写指定运营者的姓名');return;}
    if(!['self','team','joint','other'].includes(mode)||!['public','private','limited'].includes(visibility)){
     feedback('账号运营方式或身份可见范围无效');return;
@@ -1941,8 +2000,7 @@ if(type==='settingsSection'){
     const old=q.accounts.find(x=>x.id===edit)||{};
     const sameSubject=old.subject?.type===subject.type&&old.subject?.name===subject.name;
     const next={...old,id:old.id||uid('account'),name,handle,bio:clean(v('accountBio')?.value,450),
-     operatorMode:mode,operatorName,identityVisibility:visibility,
-     identityKnownTo:clean(v('accountIdentityKnownTo')?.value,180),
+     operatorMode:mode,operatorName,identityVisibility:visibility,identityKnownTo,
      roleBrief:subject.type==='npc'&&sameSubject?(old.roleBrief||''):'',
      subject,kind:subject.type==='primary'?'角色':subject.type==='organization'?'组织':'NPC',
      profession:clean(v('accountProfession')?.value,80),followingCount,likesTotal,commentsTotal,publicFigure:!!v('accountPublic')?.checked,

@@ -3403,6 +3403,28 @@
 #st-little-phone-root .lp-wb-bind-note{
  display:block;color:var(--lp-slate);font-size:11px;line-height:1.6;
 }
+#st-little-phone-root .lp-wb-knower-picker {
+ display:grid;gap:8px;min-width:0;margin:0;padding:10px 12px 12px;
+ border:1px solid var(--lp-border);border-radius:12px;color:var(--lp-navy);
+}
+#st-little-phone-root .lp-wb-knower-picker legend{padding:0 4px;font-size:12px;font-weight:650;}
+#st-little-phone-root .lp-wb-knower-picker .lp-wb-bind-note{margin:0;color:var(--lp-soft-ink);}
+#st-little-phone-root .lp-wb-knower-picker [hidden],
+#st-little-phone-root .lp-wb-knower-options:empty{display:none;}
+#st-little-phone-root .lp-wb-knower-options{display:grid;gap:4px;max-height:180px;overflow:auto;}
+#st-little-phone-root .lp-wb-knower-option {
+ display:flex;align-items:center;gap:9px;min-height:39px;margin:0;padding:6px 9px;
+ border-radius:9px;background:var(--lp-ice);font-size:13px;overflow-wrap:anywhere;cursor:pointer;
+}
+#st-little-phone-root .lp-wb-knower-option input{flex:0 0 17px;width:17px;height:17px;margin:0;accent-color:var(--lp-navy);}
+#st-little-phone-root .lp-wb-knower-manual{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;}
+#st-little-phone-root .lp-wb-knower-manual :is(input,button){
+ min-width:0;min-height:40px;margin:0;padding:7px 10px;border:1px solid var(--lp-border);
+ border-radius:9px;background:var(--lp-white);color:var(--lp-navy);font:inherit;
+}
+#st-little-phone-root .lp-wb-knower-manual input{width:100%;font-size:16px;}
+#st-little-phone-root .lp-wb-knower-manual button{background:var(--lp-ice);white-space:nowrap;}
+#st-little-phone-root .lp-wb-knower-count{font-size:11px;color:var(--lp-soft-ink);}
 
 
 /* Social UX + recognizable image upload, 0.23.0 */
