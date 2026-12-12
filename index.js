@@ -17,14 +17,18 @@ let npcScanning = false;
 const SETTINGS_KEY = 'gujiguji';
 const WAND_ENTRY_ID = 'gujiguji-wand-entry';
 const EXTENSION_PANEL_ID = 'gujiguji-extension-settings';
-const CONTEXT_MESSAGE_LIMIT = 24;
+const DEFAULT_PHONE_HISTORY_LIMIT = 0;
+function phoneHistoryLimit(data) {
+    const value=Number(data?.config?.phoneHistoryLimit ?? DEFAULT_PHONE_HISTORY_LIMIT);
+    return Number.isSafeInteger(value)&&value>=0?value:DEFAULT_PHONE_HISTORY_LIMIT;
+}
+function limitPhoneHistory(history,limit) { return limit===0?history:history.slice(-limit); }
 const CHARACTER_TEXT_LIMIT = 9000;
 const PHONE_LORE_BUDGET = 12000;
 const PHONE_PRESET_BUDGET = 30000;
 const PHONE_MEMORY_BUDGET = 4800;
 const MAINLINE_PROMPT_ID = 'gujiguji:phone-history';
 const DIAGNOSTIC_LIMIT = 24;
-const GENERATION_TIMEOUT_MS = 120000;
 const FRIEND_STATES = new Set(['friends', 'stranger', 'outgoing', 'incoming', 'blocked']);
 const FRIEND_LABELS = {
     friends: '已是好友', stranger: '非好友', outgoing: '已发送好友申请',
@@ -3432,6 +3436,7 @@ function walletRefundOrder(data,{orderId,amountCents,category='shopping'}) {
 
 function contextSettings(data) {
     return {
+        phoneHistoryLimit:phoneHistoryLimit(data),
         readMainlineMemory:data?.config?.readMainlineMemory !== false,
         memorySource:['auto','gaga','baibai','trace','off'].includes(data?.config?.memorySource) ? data.config.memorySource : 'auto',
         phoneToMainline:data?.config?.phoneToMainline === true,
@@ -3532,6 +3537,7 @@ function clearMainlinePrompt(ctx) {
 function loadContextSettings(ctx=context()) {
     if(!nodes?.readMainlineMemory)return;
     const cfg=contextSettings(readRootData(ctx));
+    nodes.phoneHistoryLimit.value=String(cfg.phoneHistoryLimit);
     nodes.readMainlineMemory.checked=cfg.readMainlineMemory;
     nodes.memorySource.value=cfg.memorySource;
     nodes.phoneToMainline.checked=cfg.phoneToMainline;
@@ -3542,7 +3548,9 @@ async function saveContextSettings() {
     const ctx=context();
     if(!selectedCharacter(ctx) || busy)return;
     const data=structuredClone(readRootData(ctx));
-    data.config={...(data.config||{}),readMainlineMemory:nodes.readMainlineMemory.checked,
+    const limit=Number(nodes.phoneHistoryLimit.value);
+    if(!nodes.phoneHistoryLimit.value.trim()||!Number.isSafeInteger(limit)||limit<0){setStatus('请输入非负整数，0 表示全部历史。','error');return;}
+    data.config={...(data.config||{}),phoneHistoryLimit:limit,readMainlineMemory:nodes.readMainlineMemory.checked,
         memorySource:nodes.memorySource.value,phoneToMainline:nodes.phoneToMainline.checked,
         eventBridge:nodes.eventBridge.checked};
     try {
@@ -4177,9 +4185,9 @@ function renderPhoneCall(message) {
     if(actions.length)card.append(controls);
     return card;
 }
-function buildPrompt(data,ctx=null,char=null,{includeIds=false,limit=CONTEXT_MESSAGE_LIMIT}={}) {
+function buildPrompt(data,ctx=null,char=null,{includeIds=false,limit=phoneHistoryLimit(data)}={}) {
     const history=cleanPhoneHistory(data.messages),byId=new Map(history.map(message=>[message.id,message]));
-    return history.slice(-limit)
+    return limitPhoneHistory(history,limit)
         .filter(message=>typeof message.text==='string'&&['user','character'].includes(message.from)&&
             (message.from==='user'||message.text.trim()||message.image||message.images?.length||message.recalledAt||message.callState))
         .map(message=>{
@@ -4908,17 +4916,7 @@ function finishBusy(jobId) {
 }
 
 async function generateWithTimeout(ctx, options, data) {
-    let timer = null;
-    try {
-        return await Promise.race([
-            phoneGenerate(ctx, options, data),
-            new Promise((_, reject) => {
-                timer = setTimeout(() => reject(new Error('生成超过 120 秒仍未返回，可能是 API 超时或连接中断。')), GENERATION_TIMEOUT_MS);
-            }),
-        ]);
-    } finally {
-        if (timer) clearTimeout(timer);
-    }
+    return await phoneGenerate(ctx, options, data);
 }
 
 function allowedAvatarSrc(src) {
@@ -5361,8 +5359,8 @@ function phoneMessageActionPrompt(data) {
         '虚拟照片写成 ［照片描述］，每一对全角括号形成独立照片。语音以 [[voice]] 开头，后接说话原文，可以与引用搭配。撤回自己发出的消息用 [[recall:消息ID]] 单独发送。'+
         instructions+' 连续消息或动作之间用 [PHONE_NEXT] 分开。';
 }
-function phoneReplyTargets(data,limit=CONTEXT_MESSAGE_LIMIT) {
-    return new Set(data.messages.slice(-limit).filter(m=>m.id&&!m.recalledAt&&['user','character'].includes(m.from)).map(m=>m.id));
+function phoneReplyTargets(data,limit=phoneHistoryLimit(data)) {
+    return new Set(limitPhoneHistory(data.messages,limit).filter(m=>m.id&&!m.recalledAt&&['user','character'].includes(m.from)).map(m=>m.id));
 }
 function applyCharacterChatMessages(data,parts,ctx,char,targets) {
     let sent=0,changed=false;
@@ -8567,7 +8565,7 @@ async function runReply(ctx, char, data, session, existingJob = null) {
         recordActivity('生成配置',connection+'（'+(api.override?'咕叽聊单独配置':'小手机默认配置')+'）；手机历史 '+phoneHistory.length+' 条；当前手机预设 '+(configuredPhonePreset(data)||'未选择')+'；启用世界书 '+selectedWorldBookNames(data).length+' 本。实际注入数请看「注入预览」，包含自动继承的原版启用条目。');
         const count=phoneRequestImageCount(phoneHistory);
         const imageRecords=(data.messages||[]).reduce((sum,msg)=>sum+(!msg?.sticker?(Array.isArray(msg?.images)?msg.images.length:(msg?.image?1:0))+(msg?.sharePost?.image?1:0):0),0);
-        recordActivity('图片上下文',`当前手机记录有 ${imageRecords} 张普通照片；最近 ${CONTEXT_MESSAGE_LIMIT} 条消息内已纳入 ${count} 张；${count?'将使用多模态图片通道':'本轮仅文本，未向模型传图片'}。`);
+        recordActivity('图片上下文',`当前手机记录有 ${imageRecords} 张普通照片；本轮 ${phoneHistory.length} 条历史消息内已纳入 ${count} 张；${count?'将使用多模态图片通道':'本轮仅文本，未向模型传图片'}。`);
         const result = await generateWithTimeout(ctx, {
             task:'chat',systemPrompt,
             prompt: phoneHistory,
@@ -9712,7 +9710,8 @@ function makeUI() {
               <button type="button" class="lp-settings-link" data-lp="phoneMemoryRebuild">从头补总结</button>
               </section>
               <section class="lp-memory-preference-group" aria-label="正文互通">
-              <h3>正文互通</h3>
+              <h3>正文互通与手机上下文</h3>
+              <label class="lp-field">手机历史消息条数（0 = 全部）<input type="number" min="0" step="1" data-lp="phoneHistoryLimit" value="0" /></label>
               <label class="lp-entry-option"><input type="checkbox" data-lp="readMainlineMemory" checked /> 读取正文记忆</label>
               <label class="lp-field">记忆来源<select data-lp="memorySource">
                 <option value="auto">自动识别（嘎嘎小狗 → 柏宝书 → 留痕记忆）</option>
@@ -9723,7 +9722,7 @@ function makeUI() {
               </select></label>
               <label class="lp-entry-option"><input type="checkbox" data-lp="phoneToMainline" /> 将近期手机聊天记录注入正文</label>
               <label class="lp-entry-option"><input type="checkbox" data-lp="eventBridge" checked /> 同步已确认的交易、好友状态等事件</label>
-              <button type="button" class="lp-settings-link" data-lp="saveContextSettings">保存正文互通设置</button>
+              <button type="button" class="lp-settings-link" data-lp="saveContextSettings">保存上下文设置</button>
               </section>
             </div>
           </details>
@@ -10007,7 +10006,7 @@ function mount() {
         'settingsMenu','apiTask','apiProfile','apiProfileModel','apiProfileModelManual','apiReloadModels','apiProfileFields','apiProfileHint','apiTest',
         'phoneMemoryEnabled','phoneMemoryInterval','phoneMemoryInjectMainline','phoneMemorySchedule','phoneMemoryStatus','phoneMemorySave','phoneMemoryRun','phoneMemoryList','phoneMemoryCount','phoneMemoryAdd','phoneMemoryStop','phoneMemoryRebuild','phoneMemoryPrefs','phoneMemoryFilter','phoneMemorySearch','phoneMemoryEditor','phoneMemoryOwner','phoneMemoryText','phoneMemoryEditSave','phoneMemoryEditClose','phoneMemoryMore',
         'shoppingContent','shoppingTabs','takeoutContent','takeoutTabs','walletBalance','walletPending','walletBills','walletAdjustInput','walletSaveBalance','walletToChat','walletStatus',
-        'presetSource','presetInfo','presetEntries','worldBookList','worldSelectionSummary','worldEntries','presetSearch','worldSearch','presetPickerTitle','worldPickerTitle','openPresetPicker','openWorldPicker','saveSelections','restoreAutoSelections','savePresetPicker','saveWorldPicker','selectionSaveStatus','readMainlineMemory','memorySource','phoneToMainline','eventBridge','saveContextSettings','apiInfo','apiMode','apiUrl','apiModel','apiKey','apiKeyState','customApiFields','saveApi','messageStyle','saveMessageStyle','themeFont','themeWallpaper','themeResetWallpaper','themePreset','themeCustomColors','themeSaveColors','themeWallpaperPreview','themeDesktopEffect','interactionMotion','interactionFeedback','themeBindWallpaper','themeName','themeSaveNamed','themeRename','themeDelete','themeExport','themeImport','themeFeedback','themeCssFile','themeCssReset','themeCssStatus','themeFontFile','themeDesktopIconSize','themeDesktopGap','themeBubbleRadius','themeIconTarget','themeIconFile','themeIconReset','themeFloatingIconFile','themeFloatingIconReset','themeCopySelectors',
+        'presetSource','presetInfo','presetEntries','worldBookList','worldSelectionSummary','worldEntries','presetSearch','worldSearch','presetPickerTitle','worldPickerTitle','openPresetPicker','openWorldPicker','saveSelections','restoreAutoSelections','savePresetPicker','saveWorldPicker','selectionSaveStatus','phoneHistoryLimit','readMainlineMemory','memorySource','phoneToMainline','eventBridge','saveContextSettings','apiInfo','apiMode','apiUrl','apiModel','apiKey','apiKeyState','customApiFields','saveApi','messageStyle','saveMessageStyle','themeFont','themeWallpaper','themeResetWallpaper','themePreset','themeCustomColors','themeSaveColors','themeWallpaperPreview','themeDesktopEffect','interactionMotion','interactionFeedback','themeBindWallpaper','themeName','themeSaveNamed','themeRename','themeDelete','themeExport','themeImport','themeFeedback','themeCssFile','themeCssReset','themeCssStatus','themeFontFile','themeDesktopIconSize','themeDesktopGap','themeBubbleRadius','themeIconTarget','themeIconFile','themeIconReset','themeFloatingIconFile','themeFloatingIconReset','themeCopySelectors',
         'diagnostics', 'diagnosticState', 'copyDiagnostics', 'clearDiagnostics',
         'messages','messageActions','chatPhotoPreview','quotedPreview','quotedText','cancelQuote','emojiPanel','morePanel','chatImageInput','timeJumpPanel','timeJumpHint','timeJumpCurrent','timeJumpAmount','timeJumpUnit','timeJumpApply','timeJumpClose','paymentPanel','paymentTitle','paymentKind','paymentAmount','paymentNote','paymentBalance','paymentClose','paymentSend','input','voiceToggle','voiceProviders','voiceAutoTranscribe','voiceAutoSynthesize','voiceSavePreferences','voiceSaveServices','contactVoice','libraryFiles','libraryAudioInput','libraryFileInput','libraryFileName','libraryFileDescription','libraryFileSend','libraryEntries','send','launcher']
         .map(key => [key, key === 'launcher' ? floating : root.querySelector(`[data-lp="${key}"]`)]));
