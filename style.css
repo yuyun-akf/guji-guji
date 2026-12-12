@@ -5747,3 +5747,39 @@
  background:var(--lp-ice)!important;color:var(--lp-navy)!important;border:1px solid var(--lp-border)!important;
  border-radius:8px!important;padding:6px 10px!important;margin-right:8px;font:inherit!important;
 }
+
+/* v0.39.8 — shared native control theme, scoped to the phone. */
+#st-little-phone-root .lp-panel :is(select,input:not([type]),input[type="text"],input[type="number"],input[type="search"],input[type="password"],input[type="url"],input[type="email"],input[type="date"],input[type="time"],input[type="datetime-local"],input[type="tel"],textarea){
+ background-color:var(--lp-white)!important;color:var(--lp-ink)!important;
+ border:1px solid var(--lp-border)!important;border-radius:10px!important;
+ box-shadow:none!important;font-family:inherit!important;max-width:100%;min-width:0;
+}
+#st-little-phone-root .lp-panel :is(input,textarea)::placeholder{color:var(--lp-slate)!important;}
+#st-little-phone-root .lp-panel .lp-field > :is(select,input:not([type="checkbox"]):not([type="radio"])), 
+#st-little-phone-root .lp-panel .lp-theme-field > :is(select,input:not([type="checkbox"]):not([type="radio"])),
+#st-little-phone-root .lp-panel .lp-settings[data-lp-screen="theme"] > select{width:100%!important;box-sizing:border-box;}
+#st-little-phone-root .lp-panel input[type="file"]{
+ background:var(--lp-white)!important;color:var(--lp-ink)!important;border:1px solid var(--lp-border)!important;
+ border-radius:12px!important;max-width:100%;font-family:inherit!important;box-shadow:none!important;
+}
+#st-little-phone-root .lp-panel input[type="file"]::file-selector-button{
+ background:var(--lp-ice)!important;color:var(--lp-navy)!important;border:1px solid var(--lp-border)!important;
+ border-radius:8px!important;padding:6px 10px!important;margin-right:8px;font:inherit!important;
+}
+#st-little-phone-root .lp-panel input[type="range"]{
+ appearance:none!important;-webkit-appearance:none!important;background:transparent!important;
+ border:0!important;box-shadow:none!important;height:26px!important;padding:0!important;accent-color:var(--lp-navy)!important;
+}
+#st-little-phone-root .lp-panel input[type="range"]::-webkit-slider-runnable-track{
+ background:var(--lp-ice)!important;border:1px solid var(--lp-border)!important;border-radius:99px!important;height:6px!important;
+}
+#st-little-phone-root .lp-panel input[type="range"]::-webkit-slider-thumb{
+ appearance:none!important;-webkit-appearance:none!important;background:var(--lp-navy)!important;
+ border:2px solid var(--lp-white)!important;border-radius:50%!important;width:18px!important;height:18px!important;margin-top:-7px!important;box-shadow:none!important;
+}
+#st-little-phone-root .lp-panel input[type="range"]::-moz-range-track{background:var(--lp-ice)!important;border:1px solid var(--lp-border)!important;border-radius:99px!important;height:6px!important;}
+#st-little-phone-root .lp-panel input[type="range"]::-moz-range-thumb{background:var(--lp-navy)!important;border:2px solid var(--lp-white)!important;border-radius:50%!important;width:14px!important;height:14px!important;}
+#st-little-phone-root .lp-panel :is(input[type="checkbox"],input[type="radio"]){accent-color:var(--lp-navy)!important;}
+#st-little-phone-root .lp-panel :is(code,pre){background-color:var(--lp-ice)!important;color:var(--lp-navy)!important;border-color:var(--lp-border)!important;}
+/* Preserve the transparent input nested inside the memory search field. */
+#st-little-phone-root .lp-panel .lp-memory-search input{background:transparent!important;border:0!important;box-shadow:none!important;}
