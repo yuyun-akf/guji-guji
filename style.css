@@ -5708,3 +5708,25 @@
 #st-little-phone-root .lp-favorite-entry img { max-width: 100%; max-height: 200px; object-fit: contain; }
 #st-little-phone-root .lp-favorite-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 #st-little-phone-root .lp-favorite-actions select { flex: 1 1 100px; }
+
+/* v0.39.6: keep native host controls inside the phone theme. */
+#st-little-phone-root .lp-memory-screen .lp-field > :is(input:not([type="checkbox"]),select),
+#st-little-phone-root .lp-memory-screen .lp-memory-filters > select {
+  box-sizing:border-box!important;display:block;width:100%!important;max-width:100%!important;min-width:0!important;
+  min-height:40px!important;padding:9px 11px!important;
+  background:var(--lp-white)!important;color:var(--lp-ink)!important;
+  border:1px solid var(--lp-border)!important;border-radius:10px!important;
+  font:inherit!important;box-shadow:none!important;
+}
+#st-little-phone-root .lp-memory-screen .lp-field > :is(input,select){margin:5px 0 0!important;}
+#st-little-phone-root .lp-memory-screen .lp-memory-filters > select{margin:0!important;}
+#st-little-phone-root .lp-chat .lp-composer-row{grid-template-columns:36px minmax(0,1fr) repeat(3,36px);align-items:center;}
+#st-little-phone-root .lp-chat .lp-composer textarea[data-lp="input"]{
+  box-sizing:border-box!important;min-height:44px!important;margin:0!important;
+  padding:10px 12px!important;line-height:22px!important;font-family:inherit!important;
+  background:var(--lp-white)!important;color:var(--lp-ink)!important;
+  border:1px solid var(--lp-border)!important;border-radius:12px!important;box-shadow:none!important;
+}
+#st-little-phone-root .lp-chat .lp-composer textarea[data-lp="input"]::placeholder{color:var(--lp-slate)!important;}
+#st-little-phone-root .lp-chat .lp-composer-row > .lp-composer-action{width:36px;height:36px;min-height:36px;align-self:center;border-radius:10px;}
+#st-little-phone-root .lp-chat .lp-composer-action > svg{width:20px;height:20px;}
