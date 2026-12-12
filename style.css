@@ -5730,3 +5730,20 @@
 #st-little-phone-root .lp-chat .lp-composer textarea[data-lp="input"]::placeholder{color:var(--lp-slate)!important;}
 #st-little-phone-root .lp-chat .lp-composer-row > .lp-composer-action{width:36px;height:36px;min-height:36px;align-self:center;border-radius:10px;}
 #st-little-phone-root .lp-chat .lp-composer-action > svg{width:20px;height:20px;}
+
+/* v0.39.7: isolate theme developer guide and native file button from host styles. */
+#st-little-phone-root .lp-theme-guide code{
+ display:block;box-sizing:border-box;width:100%;padding:8px 10px!important;margin:3px 0!important;
+ background:var(--lp-ice)!important;color:var(--lp-navy)!important;
+ border:1px solid var(--lp-border)!important;border-radius:8px!important;box-shadow:none!important;
+ white-space:normal;overflow-wrap:anywhere;
+}
+#st-little-phone-root .lp-theme-guide button{width:100%;min-height:40px;}
+#st-little-phone-root input[data-lp="themeCssFile"]{
+ background:var(--lp-white)!important;color:var(--lp-ink)!important;border:1px solid var(--lp-border)!important;
+ border-radius:12px!important;width:100%!important;font:inherit!important;
+}
+#st-little-phone-root input[data-lp="themeCssFile"]::file-selector-button{
+ background:var(--lp-ice)!important;color:var(--lp-navy)!important;border:1px solid var(--lp-border)!important;
+ border-radius:8px!important;padding:6px 10px!important;margin-right:8px;font:inherit!important;
+}
