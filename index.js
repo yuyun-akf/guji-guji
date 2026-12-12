@@ -9682,7 +9682,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕机 · v0.39.7</p>
+          <p class="lp-settings-hint">咕机 · v0.39.8</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">
