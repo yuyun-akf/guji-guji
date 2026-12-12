@@ -9682,7 +9682,7 @@ function makeUI() {
             </details>
           </div>
           <div class="lp-settings-status" data-lp="settingsStatus" role="status" aria-live="polite"></div>
-          <p class="lp-settings-hint">咕机 · v0.39.4</p>
+          <p class="lp-settings-hint">咕机 · v0.39.6</p>
         </section>
         <section class="lp-screen lp-settings lp-memory-screen" data-lp-screen="memory" aria-label="往昔" hidden>
           <div class="lp-memory-toolbar">
@@ -10461,7 +10461,7 @@ function mount() {
         const border=(parseFloat(style.borderTopWidth)||0)+(parseFloat(style.borderBottomWidth)||0);
         const max=Math.ceil(line*5+padding+border);
         input.style.height='auto';
-        input.style.height=Math.min(input.scrollHeight,max)+'px';
+        input.style.height=Math.max(44,Math.min(input.scrollHeight+border,max))+'px';
         input.style.overflowY=input.scrollHeight>max?'auto':'hidden';
     };
     nodes.input.addEventListener('input',()=>{resizeChatInput();updateBusy();});
